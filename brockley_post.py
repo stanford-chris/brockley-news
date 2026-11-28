@@ -1071,10 +1071,87 @@ def post_text(item):
     return tb
 
 
+def reject_item(state, item, now):
+    """A draft he rejected in review: recorded so it never comes back. A
+    rejected story is remembered like a posted one, so another outlet's
+    version of it is caught as a duplicate; a rejected opening is not
+    followed for its first rating."""
+    if item['kind'] == 'news':
+        mark_posted(state, item, now)
+    elif item['kind'] == 'opening':
+        state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
+    else:
+        state['fsa_rating_pending'] = [p for p in state.get('fsa_rating_pending', [])
+                                       if p['fhrsid'] != item['fhrsid']]
+
+
+def review_mail(state, new, now):
+    """Mails every undecided draft, the new ones last, and holds the new ones
+    only if the mail went: a failed mail leaves them to be drafted again."""
+    import brockley_review as rv
+    r = rv.review_state(state)
+    drafts = list(r['held'].values()) + new
+    avatar = (Path(__file__).resolve().parent / 'avatar.png')
+    avatar = avatar.read_bytes() if avatar.exists() else None
+    out_dir = STATE_FILE.parent / 'review'
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows, previews = [], {}
+    for item in drafts:
+        iid = rv.item_id(item)
+        # News drafts got their card in add_lines; food premises ones get it here.
+        item.setdefault('card', card_fields(item))
+        body = post_text(item).build_text()
+        image = card_image(item, item['card'][2] if item['kind'] == 'news' else '')
+        if image and len(image) > MAX_IMAGE_BYTES:
+            image = shrink_image(image)
+        png = rv.preview_png(rv.preview_html(item, body, image, avatar))
+        if png:
+            path = out_dir / (re.sub(r'[^\w.-]+', '_', iid)[:80] + '.png')
+            path.write_bytes(png)
+            previews[iid] = path
+        rows.append((iid, item, body))
+    if not rv.mail(rows, previews):
+        return False
+    for item in new:
+        r['held'][rv.item_id(item)] = item
+    r['last_mail'] = {'sent_at': now.isoformat(), 'ids': [iid for iid, _, _ in rows]}
+    return True
+
+
+def decide_main(spec):
+    """--decide: his answer to the latest review mail ("2, 4" rejects those
+    numbers and approves the rest; "none" approves them all)."""
+    import brockley_review as rv
+    state = load_state()
+    if state is None:
+        print('no state: the bot has never run')
+        return 1
+    now = datetime.now(timezone.utc)
+    try:
+        results = rv.decide(state, spec, now, lambda st, it: reject_item(st, it, now))
+    except ValueError as exc:
+        print(f'nothing recorded: {exc}')
+        return 1
+    save_state(state)
+    print(f'review mail of {rv.review_state(state)["last_mail"]["sent_at"]}:')
+    for n, item, decision in results:
+        what = '' if item is None else (item['text'] if item['kind'] != 'news'
+                                        else f'{item["outlet"]}: {item["title"]}')
+        print(f'{n}. {decision}{": " + what if what else ""}')
+    if any(d == 'approved' for _, _, d in results):
+        print('approved posts go out on the next hourly run, 7:00 to 22:59 London time')
+    return 0
+
+
 def main():
+    import brockley_review as rv
     ap = argparse.ArgumentParser()
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--decide', metavar='NUMBERS',
+                    help='answer the latest review mail: numbers to reject, or "none"')
     args = ap.parse_args()
+    if args.decide is not None:
+        return decide_main(args.decide)
     now = datetime.now(timezone.utc)
 
     stories, failed = collect_news(now)
@@ -1095,40 +1172,42 @@ def main():
     if seeding:
         print(f'first run: recorded {len(stories)} stories and {len(state["fsa_seen"])} '
               f'premises, posted nothing')
+    # Drafts held for review or already approved are not drafted again.
+    held = rv.in_hand(state)
+    queue = [i for i in queue if rv.item_id(i) not in held]
+    approved = rv.review_state(state)['approved']
+    reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
-    if hour not in POST_HOURS:
-        print(f'{len(queue)} waiting; {hour}:00 in London is outside posting hours')
-        queue_now = []
-    else:
-        queue_now = queue[:MAX_PER_RUN]
-        if len(queue) > MAX_PER_RUN:
-            print(f'{len(queue) - MAX_PER_RUN} more wait for the next run')
+    in_hours = hour in POST_HOURS
 
-    add_lines(queue_now, state.get('recent', []))
-    add_coverage(queue_now)
+    if reviewing:
+        # First week: everything new becomes a draft; only approved drafts post.
+        drafts = queue[:rv.MAX_DRAFTS]
+        add_lines(drafts, state.get('recent', []))
+        add_coverage(drafts)
+        fresh = []
+    else:
+        drafts = []
+        fresh = queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours else []
+        add_lines(fresh, state.get('recent', []))
+        add_coverage(fresh)
+    queue_now = (approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else []
+    if not in_hours and (approved or fresh or (queue and not reviewing)):
+        print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 
     if args.dry_run:
-        for item in queue:
-            mark = 'POST' if item in queue_now else 'wait'
-            if item.get('duplicate_of'):
-                mark = f'SKIP: same story as {item["duplicate_of"]}'
-            tags = ' '.join([AI_MARKER] * bool(item.get('ai')) + ['#' + g for g in item.get('tags', [])])
-            if item.get('coverage'):
-                tags = f'Covered by {item["coverage"][0]}: {item["coverage"][1]}\n        ' + tags
-            print(f'[{mark}] {item["text"]}' + (f'\n        {tags}' if tags else '')
-                  + f'\n        {item["url"]}')
-            if item['kind'] != 'news':      # the drawn card, to look at (data/ is gitignored)
-                png = card_image(item, '')
-                out = STATE_FILE.parent / 'dry-run' / f'{item["kind"]}-{item["fhrsid"]}.png'
-                if png:
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    out.write_bytes(png)
-                print(f'        card: {out if png else "render failed"}')
-        if not queue:
+        for item in queue_now:
+            print(f'[POST{" approved" if item in approved else ""}] {item["text"]}\n        {item["url"]}')
+        for item in drafts:
+            mark = (f'SKIP: same story as {item["duplicate_of"]}' if item.get('duplicate_of')
+                    else 'DRAFT for review')
+            print(f'[{mark}] {post_text(item).build_text()}\n        {item["url"]}')
+        if not queue_now and not drafts:
             print('nothing new')
         return 0
 
-    client = login() if any(not i.get('duplicate_of') for i in queue_now) else None
+    if any(not i.get('duplicate_of') for i in queue_now):
+        client = login()
     for item in queue_now:
         if item.get('duplicate_of'):
             # Recorded as posted, so it never comes back, but not sent.
@@ -1138,8 +1217,20 @@ def main():
             continue
         send(client, item)
         mark_posted(state, item, now)
+        if item in approved:
+            approved.remove(item)
         save_state(state)          # after each post, so a crash cannot repost
         print(f'posted: {item["text"]}')
+
+    new = []
+    for item in drafts:
+        if item.get('duplicate_of'):
+            print(f'skipped, same story as {item["duplicate_of"]}: {item["title"]}')
+            mark_posted(state, item, now)
+        else:
+            new.append(item)
+    if new and review_mail(state, new, now):
+        print(f'held for review: {len(new)} new draft(s)')
     state['last_run_at'] = now.isoformat()
     save_state(state)
     return 0

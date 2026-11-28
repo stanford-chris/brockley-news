@@ -786,6 +786,140 @@ class TestCoverage(unittest.TestCase):
         self.assertNotIn('coverage', item)
 
 
+import brockley_review as rv
+
+
+class TestReview(unittest.TestCase):
+    def test_parse_rejects(self):
+        self.assertEqual(rv.parse_rejects('none', 4), set())
+        self.assertEqual(rv.parse_rejects('2, 4', 4), {2, 4})
+        self.assertEqual(rv.parse_rejects('1-3', 4), {1, 2, 3})
+        self.assertEqual(rv.parse_rejects('1, 2 & 3', 4), {1, 2, 3})
+        for bad in ('', '5', '0', '2-1', 'two', '1;2'):
+            with self.assertRaises(ValueError):
+                rv.parse_rejects(bad, 4)
+
+    def held_state(self, *items):
+        state = {'posted': {}, 'fsa_seen': [], 'fsa_pending': [], 'recent': []}
+        r = rv.review_state(state)
+        for it in items:
+            r['held'][rv.item_id(it)] = it
+        r['last_mail'] = {'sent_at': 'x', 'ids': [rv.item_id(i) for i in items]}
+        return state
+
+    def test_decide_rejects_named_and_approves_rest(self):
+        a, b = news_item('A', 'https://a'), dict(news_item('B', 'https://b'), keys=[bp.title_key('B')])
+        state = self.held_state(a, b)
+        out = rv.decide(state, '2', NOW, lambda st, it: bp.reject_item(st, it, NOW))
+        self.assertEqual([d for _, _, d in out], ['approved', 'rejected'])
+        self.assertEqual([i['title'] for i in state['review']['approved']], ['A'])
+        self.assertIn(bp.title_key('B'), state['posted'])          # never comes back
+        self.assertEqual(state['review']['held'], {})
+
+    def test_bad_answer_changes_nothing(self):
+        state = self.held_state(news_item('A'))
+        with self.assertRaises(ValueError):
+            rv.decide(state, '3', NOW, lambda st, it: None)
+        self.assertEqual(len(state['review']['held']), 1)
+        with self.assertRaises(ValueError):
+            rv.decide({'review': {'held': {}, 'approved': [], 'last_mail': None}}, 'none', NOW, None)
+
+    def test_deciding_twice_is_harmless(self):
+        state = self.held_state(news_item('A'))
+        rv.decide(state, 'none', NOW, lambda st, it: None)
+        out = rv.decide(state, 'none', NOW, lambda st, it: None)
+        self.assertEqual(out[0][2], 'already decided')
+        self.assertEqual(len(state['review']['approved']), 1)
+
+    def test_rejected_opening_is_not_followed_for_a_rating(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2)}, NOW)
+        bp.reject_item(state, queue[0], NOW)
+        self.assertEqual(state['fsa_pending'], [])
+        self.assertEqual(state.get('fsa_awaiting', {}), {})
+
+    def run_main(self, state, queue, now, mail_ok=True):
+        saved = {}
+        def save(st, path=None):
+            saved['state'] = st
+        with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
+             mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
+             mock.patch.object(bp, 'load_state', return_value=state), \
+             mock.patch.object(bp, 'judge_borough'), \
+             mock.patch.object(bp, 'plan', return_value=(queue, state)), \
+             mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
+             mock.patch.object(bp, 'save_state', side_effect=save), \
+             mock.patch.object(bp, 'review_mail', side_effect=lambda st, new, n: (
+                 [rv.review_state(st)['held'].__setitem__(rv.item_id(i), i) for i in new], mail_ok)[1]
+                 if mail_ok else False) as mail, \
+             mock.patch.object(bp, 'login'), mock.patch.object(bp, 'send') as send, \
+             mock.patch.object(bp, 'datetime') as dt, mock.patch('sys.argv', ['x']):
+            dt.now.return_value = now
+            self.assertEqual(bp.main(), 0)
+        return send, mail
+
+    def test_first_week_holds_new_posts_and_sends_only_approved(self):
+        noon = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        approved = news_item('Approved one', 'https://ap')
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [approved], 'last_mail': None}}
+        new = news_item('Brand new', 'https://new')
+        send, mail = self.run_main(state, [new], noon)
+        self.assertEqual([c.args[1]['title'] for c in send.call_args_list], ['Approved one'])
+        self.assertEqual(state['review']['approved'], [])
+        self.assertIn(rv.item_id(new), state['review']['held'])
+        mail.assert_called_once()
+
+    def test_held_drafts_not_drafted_again(self):
+        noon = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        held = news_item('Held one', 'https://h')
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {rv.item_id(held): held}, 'approved': [], 'last_mail': None}}
+        send, mail = self.run_main(state, [dict(held)], noon)
+        send.assert_not_called()
+        mail.assert_not_called()
+
+    def test_failed_mail_holds_nothing(self):
+        noon = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, mail = self.run_main(state, [news_item('New')], noon, mail_ok=False)
+        self.assertEqual(state['review']['held'], {})
+        send.assert_not_called()
+
+    def test_after_the_week_new_posts_go_out_directly(self):
+        noon = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, mail = self.run_main(state, [news_item('Later', 'https://l')], noon)
+        self.assertEqual([c.args[1]['title'] for c in send.call_args_list], ['Later'])
+        mail.assert_not_called()
+
+    def test_nothing_posts_outside_hours(self):
+        night = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)
+        approved = news_item('Approved one', 'https://ap')
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [approved], 'last_mail': None}}
+        send, _ = self.run_main(state, [], night)
+        send.assert_not_called()
+        self.assertEqual(len(state['review']['approved']), 1)
+
+    def test_review_mail_covers_food_premises_drafts(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2, 'JOVA')}, NOW)
+        sent = {}
+        with mock.patch.object(rv, 'mail', side_effect=lambda rows, previews: sent.update(rows=rows) or True), \
+             mock.patch.object(rv, 'preview_png', return_value=None), \
+             mock.patch.object(bp, 'card_image', return_value=None):
+            self.assertTrue(bp.review_mail(state, queue, NOW))
+        self.assertEqual(sent['rows'][0][1]['card'][0], 'JOVA')
+        self.assertIn(rv.item_id(queue[0]), state['review']['held'])
+
+    def test_review_ends_on_5_december_london(self):
+        self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
+        self.assertFalse(rv.in_review(datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)))
+
+
 class TestDryRun(unittest.TestCase):
     def test_dry_run_writes_no_state(self):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
