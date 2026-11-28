@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Brockley headlines for Bluesky, a public service.
+Brockley Beat (@brockleybeat.bsky.social): Brockley headlines for Bluesky, a public service.
 
 Two lanes, each post a headline or a line of text above a link card:
 
@@ -56,7 +56,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-HANDLE = ''                      # set once the account exists
+HANDLE = 'brockleybeat.bsky.social'   # Brockley Beat, his choice 28 November 2026
 KEYCHAIN_SERVICE = 'brockleynews-bluesky'
 STATE_FILE = Path(__file__).resolve().parent / 'data' / 'state.json'
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
