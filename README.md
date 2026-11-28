@@ -16,7 +16,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood warnings are the exception: they go out at once, at any hour.
 
 ### News
 
@@ -45,7 +45,7 @@ New SE4 premises come from the FSA register (Lewisham is local authority 110). E
 
 ### Flood warnings
 
-From the Environment Agency's open flood-monitoring API, for five areas that touch Brockley (`FLOOD_AREAS`): the Ravensbourne at Lewisham (including Ladywell), the Ravensbourne alert area, the Ravensbourne at Deptford, and the two tidal Thames areas covering Deptford, New Cross Gate and Lewisham. A post goes out when a warning is raised or changes level, and when one the bot announced is lifted. It uses the Agency's own words and links the GOV.UK page for the area. This uses Environment Agency flood and river level data from the real-time data API (Beta), under the Open Government Licence v3.0.
+From the Environment Agency's open flood-monitoring API, for five areas that touch Brockley (`FLOOD_AREAS`): the Ravensbourne at Lewisham (including Ladywell), the Ravensbourne alert area, the Ravensbourne at Deptford, and the two tidal Thames areas covering Deptford, New Cross Gate and Lewisham. A post goes out when a warning is raised or changes level, and when one the bot announced is lifted. It uses the Agency's own words and links the GOV.UK page for the area. Flood posts skip the first-week review and posting hours: a warning that waits for approval or for morning is late, and the text is the Agency's own. This uses Environment Agency flood and river level data from the real-time data API (Beta), under the Open Government Licence v3.0.
 
 ### Weather and home sales
 
@@ -54,7 +54,7 @@ From the Environment Agency's open flood-monitoring API, for five areas that tou
 
 ## First-week review
 
-Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing posts without approval:
+Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood warning posts without approval:
 
 1. Each run drafts what it would post and mails every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
 2. The answer is given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejects those two and approves the rest, and `bb none` approves everything. The skill runs `brockley_post.py --decide`.

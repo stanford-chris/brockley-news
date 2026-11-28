@@ -938,6 +938,17 @@ class TestReview(unittest.TestCase):
             self.assertFalse(rv.mail([('news:x', news_item(), 'text')], {}, send=rv.subprocess.run))
         run.assert_not_called()
 
+    def test_flood_skips_review_and_hours(self):
+        night = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)
+        flood = bp.flood_item({'floodAreaID': '064FWF43Lewisham', 'severityLevel': 2,
+                               'timeSeverityChanged': '2026-11-30T01:50:00Z', 'description': 'Ravensbourne at Lewisham'})
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [], 'floods': {},
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, mail = self.run_main(state, [flood, news_item('Story', 'https://s')], night)
+        self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['flood'])
+        self.assertEqual(state['floods'], {'064FWF43Lewisham': 2})
+        self.assertNotIn(rv.item_id(flood), state['review']['held'])
+
     def test_review_ends_on_5_december_london(self):
         self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
         self.assertFalse(rv.in_review(datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)))

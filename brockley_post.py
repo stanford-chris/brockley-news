@@ -1524,6 +1524,11 @@ def main():
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
     in_hours = hour in POST_HOURS
+    # Flood warnings skip both the review and posting hours, his call 28
+    # November 2026: a warning held for approval or until morning is late,
+    # and the text is the Environment Agency's own, not A.I.
+    urgent = [i for i in queue if i['kind'] == 'flood']
+    queue = [i for i in queue if i['kind'] != 'flood']
 
     if reviewing:
         # First week: everything new becomes a draft; only approved drafts post.
@@ -1536,7 +1541,7 @@ def main():
         fresh = queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours else []
         add_lines(fresh, state.get('recent', []))
         add_coverage(fresh)
-    queue_now = (approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else []
+    queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
     if not in_hours and (approved or fresh or (queue and not reviewing)):
         print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 
