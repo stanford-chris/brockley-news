@@ -1,0 +1,163 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+import brockley_post as bp
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+
+
+def rss(*items):
+    body = ''.join(
+        f'<item><title>{t}</title><link>{l}</link>'
+        f'<pubDate>{d.strftime("%a, %d %b %Y %H:%M:%S +0000")}</pubDate></item>'
+        for t, l, d in items)
+    return f'<?xml version="1.0"?><rss version="2.0"><channel>{body}</channel></rss>'
+
+
+def fetcher_for(feeds):
+    """feeds: {url: rss text}; every other feed fails."""
+    return lambda url, headers=(): feeds.get(url)
+
+
+LETTER = bp.FEEDS[0][1]
+STANDARD = 'https://www.standard.co.uk/news/london/rss'
+
+
+def premise(i, name='Cafe', btype='Restaurant/Cafe/Canteen', pc='SE4 1AA'):
+    return {'FHRSID': i, 'BusinessName': name, 'BusinessType': btype,
+            'AddressLine1': f'{i} Brockley Road', 'AddressLine2': 'London', 'PostCode': pc}
+
+
+class TestNews(unittest.TestCase):
+    def test_lewisham_feed_counts_in_full(self):
+        f = fetcher_for({LETTER: rss(('Council budget agreed', 'https://lewishamletter.co.uk/a', NOW))})
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual([s['title'] for s in stories], ['Council budget agreed'])
+
+    def test_london_feed_needs_a_place(self):
+        f = fetcher_for({STANDARD: rss(('Tube strike called', 'https://standard.co.uk/a', NOW),
+                                       ('Brockley pub reopens', 'https://standard.co.uk/b', NOW),
+                                       ('Brockley obituary: J Smith', 'https://standard.co.uk/c', NOW))})
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual([s['title'] for s in stories], ['Brockley pub reopens'])
+
+    def test_place_needs_word_boundary(self):
+        self.assertFalse(bp.is_local('Lewishamilton wins'))
+        self.assertTrue(bp.is_local('Crime in SE4 falls'))
+
+    def test_old_and_duplicate_stories_dropped(self):
+        old = NOW - timedelta(hours=bp.WINDOW_HOURS + 1)
+        f = fetcher_for({
+            LETTER: rss(('Old story in Lewisham', 'https://lewishamletter.co.uk/old', old),
+                        ('Lewisham market returns', 'https://lewishamletter.co.uk/m', NOW)),
+            STANDARD: rss(('Lewisham Market Returns', 'https://standard.co.uk/m', NOW)),
+        })
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual([s['outlet'] for s in stories], ['The Lewisham Letter'])
+
+    def test_failed_feeds_reported(self):
+        stories, failed = bp.collect_news(NOW, fetcher_for({}))
+        self.assertEqual(stories, [])
+        self.assertEqual(len(failed), len(bp.FEEDS))
+
+    def test_utm_stripped(self):
+        self.assertEqual(bp.clean_link('https://x.co.uk/a/?utm_source=rss&amp;utm_medium=rss&p=2'),
+                         'https://x.co.uk/a/?p=2')
+
+
+class TestPlan(unittest.TestCase):
+    def story(self, title, link='https://lewishamletter.co.uk/x'):
+        return {'title': title, 'link': link, 'published': NOW, 'outlet': 'The Lewisham Letter',
+                'keys': sorted({bp.title_key(title), bp.link_key(link)})}
+
+    def test_first_run_posts_nothing_and_records_all(self):
+        queue, state = bp.plan(None, [self.story('A Lewisham story')], {1: premise(1)}, NOW)
+        self.assertEqual(queue, [])
+        self.assertEqual(state['fsa_seen'], [1])
+        queue, _ = bp.plan(state, [self.story('A Lewisham story')], {1: premise(1)}, NOW)
+        self.assertEqual(queue, [])
+
+    def test_new_story_and_new_premises_queued(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        queue, state = bp.plan(state, [self.story('New Lewisham story', 'https://l.co.uk/n')],
+                               {1: premise(1), 2: premise(2, 'Brockley Bakes')}, NOW)
+        self.assertEqual([q['kind'] for q in queue], ['news', 'opening'])
+        self.assertEqual(queue[1]['text'], 'New on the food hygiene register in SE4: '
+                                           'Brockley Bakes, restaurant or café, 2 Brockley Road.')
+        self.assertEqual(queue[1]['url'], 'https://ratings.food.gov.uk/business/2')
+
+    def test_posted_is_not_queued_again_and_pending_survives(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        s = self.story('Lewisham story', 'https://l.co.uk/s')
+        queue, state = bp.plan(state, [s], {1: premise(1), 2: premise(2)}, NOW)
+        bp.mark_posted(state, queue[0], NOW)
+        queue, state = bp.plan(state, [s], {1: premise(1), 2: premise(2)}, NOW)
+        self.assertEqual([q['kind'] for q in queue], ['opening'])   # still pending, not re-added
+        bp.mark_posted(state, queue[0], NOW)
+        queue, _ = bp.plan(state, [s], {1: premise(1), 2: premise(2)}, NOW)
+        self.assertEqual(queue, [])
+
+    def test_same_link_new_headline_not_reposted(self):
+        _, state = bp.plan(None, [self.story('First headline Lewisham', 'https://l.co.uk/s')], None, NOW)
+        queue, _ = bp.plan(state, [self.story('Updated headline Lewisham', 'https://l.co.uk/s')], None, NOW)
+        self.assertEqual(queue, [])
+
+    def test_register_reload_posts_nothing(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        many = {i: premise(i) for i in range(1, bp.FSA_MAX_NEW + 3)}
+        queue, state = bp.plan(state, [], many, NOW)
+        self.assertEqual(queue, [])
+        self.assertEqual(len(state['fsa_seen']), len(many))
+
+    def test_register_down_on_first_run_seeds_later(self):
+        _, state = bp.plan(None, [], None, NOW)
+        queue, state = bp.plan(state, [], {1: premise(1)}, NOW)
+        self.assertEqual(queue, [])
+        self.assertEqual(state['fsa_seen'], [1])
+
+    def test_old_posted_keys_pruned(self):
+        _, state = bp.plan(None, [self.story('Old Lewisham')], None, NOW - timedelta(days=bp.KEEP_DAYS + 1))
+        _, state = bp.plan(state, [], None, NOW)
+        self.assertEqual(state['posted'], {})
+
+
+class TestPremises(unittest.TestCase):
+    def test_filters_district_and_type(self):
+        data = {'establishments': [premise(1), premise(2, pc='SE14 1AA'),
+                                   premise(3, btype='Caring Premises'), premise(4, pc='se4 2xx')]}
+        f = lambda url, headers=(): __import__('json').dumps(data)
+        self.assertEqual(sorted(bp.current_premises(f)), [1, 4])
+
+    def test_empty_register_is_unreadable(self):
+        f = lambda url, headers=(): '{"establishments": []}'
+        self.assertIsNone(bp.current_premises(f))
+
+
+class TestCard(unittest.TestCase):
+    def test_og_tags_either_order(self):
+        page = ('<meta content="Pic" property="og:image">'
+                '<meta property="og:title" content="A &amp; B">')
+        self.assertEqual(bp.og_tags(page), {'og:image': 'Pic', 'og:title': 'A & B'})
+
+    def test_card_falls_back_to_headline(self):
+        item = {'kind': 'news', 'url': 'https://x', 'title': 'Headline', 'outlet': 'My London'}
+        self.assertEqual(bp.card_fields(item, lambda url: None), ('Headline', 'My London', ''))
+
+    def test_long_text_trimmed(self):
+        self.assertEqual(len(bp.fit('x' * 400)), bp.POST_LIMIT)
+
+
+class TestDryRun(unittest.TestCase):
+    def test_dry_run_writes_no_state(self):
+        with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
+             mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
+             mock.patch.object(bp, 'save_state') as save, \
+             mock.patch.object(bp, 'load_state', return_value=None), \
+             mock.patch('sys.argv', ['x', '--dry-run']):
+            self.assertEqual(bp.main(), 0)
+            save.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
