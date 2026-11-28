@@ -81,6 +81,10 @@ FEEDS = (
     ('Greenwich Wire', 'https://greenwichwire.co.uk/feed/'),
     ('BBC News', 'https://feeds.bbci.co.uk/news/england/london/rss.xml'),
     ('The Standard', 'https://www.standard.co.uk/news/london/rss'),
+    # Added 28 November 2026, found while looking for similar bots.
+    ('Salamander News', 'https://www.salamandernews.org/rss/'),
+    ('SE Londoner', 'https://www.selondoner.co.uk/tag/lewisham/feed'),
+    ('SE Londoner', 'https://www.selondoner.co.uk/feed'),
 )
 # The Brockley area, his choice 28 November 2026. Ladywell is mostly SE13
 # but stays in: Ladywell Live was the best source of nearby stories when
@@ -97,6 +101,8 @@ LEWISHAM_FEEDS = {
     'https://ladywell-live.org/feed/',
     'https://www.eastlondonlines.co.uk/category/lewisham/feed/',
     'https://www.mylondon.news/all-about/lewisham?service=rss',
+    'https://www.salamandernews.org/rss/',
+    'https://www.selondoner.co.uk/tag/lewisham/feed',
 }
 
 # The borough check. Bump BOROUGH_VERSION whenever BOROUGH_SYSTEM changes,
