@@ -895,12 +895,14 @@ def mark_posted(state, item, now):
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
     elif item['kind'] == 'police':
+        ward = item['ward']
         if item['for'].startswith('crime:'):
-            state['police_crime_for'] = item['month']
+            state.setdefault('police_crime_for', {})[ward] = item['month']
         elif item['for'].startswith('priorities:'):
-            state['police_priorities'] = item['issued']
+            state.setdefault('police_priorities', {})[ward] = item['issued']
         else:
-            state['police_events'] = sorted(set(state.get('police_events', [])) | {item['for']})
+            events = state.setdefault('police_events', {})
+            events[ward] = sorted(set(events.get(ward, [])) | {item['for']})
     elif item['kind'] == 'planning':
         state['planning_for'] = item['for']
         for k, ids in (('planning_new', item['new_ids']), ('planning_decided', item['decided_ids'])):
@@ -1743,20 +1745,25 @@ def add_roadworks(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)
 
 
-# -- police.uk: Brockley ward ------------------------------------------------------------
+# -- police.uk: the four SE4 wards -------------------------------------------------------
 # His pick, 28 November 2026, from the sources searched that day: the Met's
-# Brockley neighbourhood (E05013716) on data.police.uk (no key, Open Government
-# Licence v3.0). Three things, all through the review and posting hours:
-#   - a ward panel meeting, once, when it is first listed;
+# neighbourhoods for Brockley, then (his ask the same evening) Crofton Park,
+# Ladywell and Telegraph Hill, the other wards in SE4, on data.police.uk (no key,
+# Open Government Licence v3.0). For each ward, through the review and posting hours:
+#   - an event (ward panel meeting, crime prevention stall...), once, when first listed;
 #   - the neighbourhood's priorities, when a new set is issued;
 #   - a monthly count of recorded crime and anti-social behaviour inside the
 #     ward boundary, against the same month a year earlier (a fact needs a
 #     comparison), when police.uk publishes a new month (about two months behind).
-# The link is the Met's area page, from the API's own url_force; it sits behind
-# a bot check, so the bot cannot confirm it opens (28 November 2026).
+# Each ward links its Met area page, from the API's own url_force; those sit
+# behind a bot check, so the bot cannot confirm they open (28 November 2026).
 POLICE_API = 'https://data.police.uk/api'
-POLICE_HOOD = 'metropolitan/E05013716'
-POLICE_LINK = 'https://www.met.police.uk/area/your-area/met/Lewisham/Brockley'
+POLICE_WARDS = {                 # ward: (neighbourhood id, Met area page)
+    'Brockley': ('E05013716', 'https://www.met.police.uk/area/your-area/met/Lewisham/Brockley'),
+    'Crofton Park': ('E05013718', 'https://www.met.police.uk/area/your-area/met/Lewisham/Crofton-Park'),
+    'Ladywell': ('E05013725N', 'https://www.met.police.uk/area/your-area/met/Lewisham/Ladywell'),
+    'Telegraph Hill': ('E05013732', 'https://www.met.police.uk/area/your-area/met/Lewisham/Telegraph-Hill'),
+}
 POLICE_CREDIT = 'police.uk data, Open Government Licence v3.0'
 POLICE_FROM_HOUR = 9
 CRIME_NAMES = {'anti-social-behaviour': 'Anti-social behaviour', 'bicycle-theft': 'Bicycle theft',
@@ -1767,72 +1774,84 @@ CRIME_NAMES = {'anti-social-behaviour': 'Anti-social behaviour', 'bicycle-theft'
                'violent-crime': 'Violence and sexual offences', 'other-crime': 'Other crime'}
 
 
-def police_card(title):
-    return (title, f'Brockley Safer Neighbourhood Team, Metropolitan Police. {POLICE_CREDIT}.', '')
+def police_item(ward, key, text, title, card_extra='', **extra):
+    return {'kind': 'police', 'ward': ward, 'for': key, 'text': fit(text),
+            'tags': [ward.replace(' ', ''), 'Lewisham'], 'url': POLICE_WARDS[ward][1],
+            'card': (title, f'{card_extra}{ward} Safer Neighbourhood Team, Metropolitan Police. {POLICE_CREDIT}.', ''),
+            **extra}
 
 
 def plain(htmltext):
-    return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', htmltext or '')).split())
+    """HTML to plain text; runs of "?" (emoji lost upstream, as in "?? Invite") dropped."""
+    text = html.unescape(re.sub(r'<[^>]+>', ' ', htmltext or ''))
+    return ' '.join(re.sub(r'\?{2,}', ' ', text).split())
 
 
-def police_events(state, queue, held, fetcher):
+def police_events(ward, state, queue, held, fetcher):
+    hood = POLICE_WARDS[ward][0]
     try:
-        events = json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/events'))
+        events = json.loads(fetcher(f'{POLICE_API}/metropolitan/{hood}/events'))
         assert isinstance(events, list)
     except (TypeError, ValueError, AssertionError):
-        print('police events unreadable')
+        print(f'police events for {ward} unreadable')
         return
-    keys = {f"{e.get('title')}:{e.get('start_date')}": e for e in events if e.get('start_date')}
-    if 'police_events' not in state:
-        state['police_events'] = sorted(keys)
-        print(f'police events: first check, recorded {len(keys)}, posting nothing')
+    keys = {f"{ward}:{e.get('title')}:{e.get('start_date')}": e for e in events if e.get('start_date')}
+    seen = state.setdefault('police_events', {})
+    if ward not in seen:
+        seen[ward] = sorted(keys)
+        print(f'police events, {ward}: first check, recorded {len(keys)}, posting nothing')
         return
     for key, e in keys.items():
-        if key in state['police_events'] or f'police:{key}' in held:
+        if key in seen[ward] or f'police:{key}' in held:
             continue
         try:
             start = datetime.fromisoformat(e['start_date'])
         except ValueError:
             continue
+        title = plain(e.get('title')) or 'Police event'
+        if ward.lower() not in title.lower():
+            title += f', {ward} ward police'
         when = f"{long_day(start)}, {clock(start.strftime('%Y-%m-%dT%H:%M'))}"
-        where = ', '.join(x.strip() for x in reversed((e.get('address') or '').split(',')) if x.strip())
-        text = f"👮 {e.get('title') or 'Police meeting'}: {when}" + (f', {where}' if where else '') + '.'
+        where = ', '.join(x.strip() for x in (e.get('address') or '').split(',') if x.strip())   # as listed
+        text = f"👮 {title}: {when}" + (f', {where}' if where else '') + '.'
         if e.get('description'):
             text += f"\n\n{plain(e['description'])}"
-        queue.append({'kind': 'police', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS, 'url': POLICE_LINK,
-                      'card': police_card('Brockley ward: your local police')})
+        queue.append(police_item(ward, key, text, f'{ward} ward: your local police'))
 
 
-def police_priorities(state, queue, held, fetcher):
+def police_priorities(ward, state, queue, held, fetcher):
+    hood = POLICE_WARDS[ward][0]
     try:
-        items = json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/priorities'))
+        items = json.loads(fetcher(f'{POLICE_API}/metropolitan/{hood}/priorities'))
         assert isinstance(items, list)
     except (TypeError, ValueError, AssertionError):
-        print('police priorities unreadable')
+        print(f'police priorities for {ward} unreadable')
         return
     issued = max((i.get('issue-date') or '' for i in items), default='')
-    if not issued:
+    seen = state.setdefault('police_priorities', {})
+    if ward not in seen:
+        seen[ward] = issued
+        print(f'police priorities, {ward}: first check, recorded, posting nothing')
         return
-    if 'police_priorities' not in state:
-        state['police_priorities'] = issued
-        print('police priorities: first check, recorded, posting nothing')
-        return
-    key = f'priorities:{issued}'
-    if state['police_priorities'] == issued or f'police:{key}' in held:
+    key = f'priorities:{ward}:{issued}'
+    if not issued or seen[ward] == issued or f'police:{key}' in held:
         return
     current = [plain(i.get('issue')) for i in items if (i.get('issue-date') or '') == issued and i.get('issue')]
     d = datetime.fromisoformat(issued)
-    head = f'👮 Brockley ward police priorities, set {d.day} {d:%B}:'
-    text = head + '\n' + ''.join(f'\n• {x}' for x in current)
-    card = police_card('Brockley ward: police priorities')
-    if len(text) > POST_LIMIT - TAG_LIMIT:                     # the whole list goes in the card
-        card = (card[0], ' '.join(current) + ' ' + card[1], '')
-    queue.append({'kind': 'police', 'for': key, 'issued': issued, 'text': fit(text), 'tags': SCHEDULED_TAGS,
-                  'url': POLICE_LINK, 'card': card})
+    text, shown = f'👮 {ward} ward police priorities, set {d.day} {d:%B}:\n', 0
+    for i, x in enumerate(current):                    # whole items only, then a count
+        more = len(current) - i - 1
+        if len(text + f'\n• {x}' + (f'\n…and {more} more' if more else '')) > POST_LIMIT - TAG_LIMIT:
+            break
+        text, shown = text + f'\n• {x}', shown + 1
+    if shown < len(current):
+        text += f'\n…and {len(current) - shown} more' if shown else f'\n{len(current)} priorities, listed in the link card.'
+    extra = ''.join(x.rstrip('.') + '. ' for x in current) if shown < len(current) else ''   # all, in the card
+    queue.append(police_item(ward, key, text, f'{ward} ward: police priorities', extra, issued=issued))
 
 
 def police_post(url, form):
-    """POSTs a form to data.police.uk (the ward boundary is too long for a GET)."""
+    """POSTs a form to data.police.uk (a ward boundary is too long for a GET)."""
     cmd = ['curl', '-sL', '-f', '--max-time', '60', '-A', UA, '--data-binary', '@-', url]
     try:
         r = subprocess.run(cmd, input=urllib.parse.urlencode(form), capture_output=True, text=True, timeout=70)
@@ -1850,50 +1869,49 @@ def crime_counts(month, poly, poster):
         return None
 
 
-def police_crime(state, queue, held, now, fetcher, poster):
-    london = now.astimezone(LONDON)
-    if london.hour < POLICE_FROM_HOUR:
+def police_crime(ward, month, state, queue, held, fetcher, poster):
+    seen = state.setdefault('police_crime_for', {})
+    if ward not in seen:
+        seen[ward] = month
+        print(f'police crime, {ward}: first check, recorded {month}, posting nothing')
+        return
+    key = f'crime:{ward}:{month}'
+    if seen[ward] == month or f'police:{key}' in held:
         return
     try:
-        month = json.loads(fetcher(f'{POLICE_API}/crime-last-updated'))['date'][:7]
+        poly = ':'.join(f"{p['latitude']},{p['longitude']}" for p in json.loads(
+            fetcher(f'{POLICE_API}/metropolitan/{POLICE_WARDS[ward][0]}/boundary')))
     except (TypeError, ValueError, KeyError):
-        print('police.uk last-updated unreadable')
-        return
-    if 'police_crime_for' not in state:
-        state['police_crime_for'] = month
-        print(f'police crime: first check, recorded {month}, posting nothing')
-        return
-    key = f'crime:{month}'
-    if state['police_crime_for'] == month or f'police:{key}' in held:
-        return
-    try:
-        poly = ':'.join(f"{p['latitude']},{p['longitude']}"
-                        for p in json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/boundary')))
-    except (TypeError, ValueError, KeyError):
-        print('police boundary unreadable')
+        print(f'police boundary for {ward} unreadable')
         return
     year_before = f'{int(month[:4]) - 1}{month[4:]}'
     now_c, then_c = crime_counts(month, poly, poster), crime_counts(year_before, poly, poster)
     if not now_c or then_c is None:
-        print(f'police crime for {month} unreadable or empty')
+        print(f'police crime for {ward}, {month}, unreadable or empty')
         return
     d = datetime.strptime(month, '%Y-%m')
     n, n0 = sum(now_c.values()), sum(then_c.values())
-    text = (f'👮 Brockley ward, {d:%B %Y}: {n} crimes and anti-social behaviour incidents recorded, '
-            f'against {n0} in {d:%B} {d.year - 1}.\n')
+    text = (f'👮 {ward} ward, {d:%B %Y}: {n} crimes and anti-social behaviour reports '
+            f'({n0} in {d:%B} {d.year - 1}).\n\nMost recorded (a year earlier):')
     for cat, k in now_c.most_common(3):
         text += f"\n{CRIME_NAMES.get(cat, cat.replace('-', ' ').capitalize())}: {k} ({then_c.get(cat, 0)})"
-    text += '\n\nThe same month a year earlier in brackets.'
-    queue.append({'kind': 'police', 'for': key, 'month': month, 'text': fit(text), 'tags': SCHEDULED_TAGS,
-                  'url': POLICE_LINK, 'card': police_card(f'Brockley ward: crime, {d:%B %Y}')})
+    queue.append(police_item(ward, key, text, f'{ward} ward: crime, {d:%B %Y}', month=month))
 
 
 def add_police(state, queue, now, held, fetcher=fetch, poster=police_post):
-    """Ward panel meetings, new priorities and the monthly crime count for
-    Brockley ward, queued behind the news."""
-    police_events(state, queue, held, fetcher)
-    police_priorities(state, queue, held, fetcher)
-    police_crime(state, queue, held, now, fetcher, poster)
+    """Events, new priorities and the monthly crime count for each SE4 ward,
+    queued behind the news."""
+    month = None
+    if now.astimezone(LONDON).hour >= POLICE_FROM_HOUR:
+        try:
+            month = json.loads(fetcher(f'{POLICE_API}/crime-last-updated'))['date'][:7]
+        except (TypeError, ValueError, KeyError):
+            print('police.uk last-updated unreadable')
+    for ward in POLICE_WARDS:
+        police_events(ward, state, queue, held, fetcher)
+        police_priorities(ward, state, queue, held, fetcher)
+        if month:
+            police_crime(ward, month, state, queue, held, fetcher, poster)
 
 
 # -- Met Office weather warnings ------------------------------------------------------

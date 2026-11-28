@@ -1431,22 +1431,26 @@ class TestTfL(unittest.TestCase):
 
 class TestPolice(unittest.TestCase):
     AFTER_NINE = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
-    EVENT = {'title': 'Brockley Ward Panel Meeting', 'start_date': '2026-12-09T19:00:00',
-             'address': "SE8 4EA, Saint John's Vale London", 'description': None}
+    EVENT = {'title': '?? Brockley Ward Panel Meeting', 'start_date': '2026-12-09T19:00:00',
+             'address': "Saint John's Vale London, SE8 4EA", 'description': None}
     PRIORITIES = [{'issue': '<p>Reduce violence in the Lewisham Way corridor.</p>', 'issue-date': '2026-09-16T00:00:00'},
                   {'issue': '<p>Target shoplifters &amp; repeat offenders.</p>', 'issue-date': '2026-09-16T00:00:00'},
                   {'issue': '<p>An old one.</p>', 'issue-date': '2026-06-01T00:00:00'}]
+    WARDS = ['Brockley', 'Crofton Park', 'Ladywell', 'Telegraph Hill']
 
-    def fetcher(self, events=None, priorities=None, month='2026-09-01'):
+    def fetcher(self, events=None, priorities=None, month='2026-09-01', only='E05013716'):
+        """Brockley's pages answer; the other wards have nothing listed."""
         import json
-        pages = {'/events': [self.EVENT] if events is None else events,
-                 '/priorities': self.PRIORITIES if priorities is None else priorities,
-                 'crime-last-updated': {'date': month},
-                 '/boundary': [{'latitude': '51.46', 'longitude': '-0.03'}, {'latitude': '51.47', 'longitude': '-0.04'}]}
         def get(url):
-            for k, v in pages.items():
-                if url.endswith(k):
-                    return json.dumps(v)
+            if url.endswith('crime-last-updated'):
+                return json.dumps({'date': month})
+            if url.endswith('/boundary'):
+                return json.dumps([{'latitude': '51.46', 'longitude': '-0.03'}, {'latitude': '51.47', 'longitude': '-0.04'}])
+            mine = f'/{only}/' in url
+            if url.endswith('/events'):
+                return json.dumps(([self.EVENT] if events is None else events) if mine else [])
+            if url.endswith('/priorities'):
+                return json.dumps((self.PRIORITIES if priorities is None else priorities) if mine else [])
         return get
 
     def poster(self, url, form):
@@ -1460,38 +1464,62 @@ class TestPolice(unittest.TestCase):
         bp.add_police(state, q, self.AFTER_NINE, set(), fetcher=self.fetcher(**kw), poster=self.poster)
         return q
 
+    def seen(self, events=None, priorities='2026-06-01T00:00:00', crime='2026-08'):
+        return {'police_events': {w: list(events or []) for w in self.WARDS},
+                'police_priorities': {w: priorities for w in self.WARDS},
+                'police_crime_for': {w: crime for w in self.WARDS}}
+
+    def test_four_wards(self):
+        self.assertEqual(list(bp.POLICE_WARDS), self.WARDS)
+
     def test_first_check_records_and_posts_nothing(self):
         state = {}
         self.assertEqual(self.run_police(state), [])
-        self.assertEqual(state, {'police_events': ['Brockley Ward Panel Meeting:2026-12-09T19:00:00'],
-                                 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-09'})
+        self.assertEqual(state['police_events']['Brockley'], ['Brockley:?? Brockley Ward Panel Meeting:2026-12-09T19:00:00'])
+        self.assertEqual(state['police_priorities'], {'Brockley': '2026-09-16T00:00:00', 'Crofton Park': '',
+                                                      'Ladywell': '', 'Telegraph Hill': ''})
+        self.assertEqual(state['police_crime_for'], {w: '2026-09' for w in self.WARDS})
 
     def test_new_meeting_priorities_and_month(self):
-        state = {'police_events': [], 'police_priorities': '2026-06-01T00:00:00', 'police_crime_for': '2026-08'}
+        state = self.seen()
         q = self.run_police(state)
-        self.assertEqual([i['text'] for i in q], [
+        brockley = [i['text'] for i in q if i['ward'] == 'Brockley']
+        self.assertEqual(brockley, [
             "👮 Brockley Ward Panel Meeting: Wednesday 9 December, 7:00 p.m., Saint John's Vale London, SE8 4EA.",
             '👮 Brockley ward police priorities, set 16 September:\n\n• Reduce violence in the Lewisham Way corridor.'
             '\n• Target shoplifters & repeat offenders.',
-            '👮 Brockley ward, September 2026: 7 crimes and anti-social behaviour incidents recorded, against 6 in '
-            'September 2025.\n\nViolence and sexual offences: 3 (2)\nShoplifting: 2 (4)\nDrugs: 1 (0)'
-            '\n\nThe same month a year earlier in brackets.'])
+            '👮 Brockley ward, September 2026: 7 crimes and anti-social behaviour reports (6 in September 2025).'
+            '\n\nMost recorded (a year earlier):\nViolence and sexual offences: 3 (2)\nShoplifting: 2 (4)\nDrugs: 1 (0)'])
+        others = [i for i in q if i['ward'] != 'Brockley']
+        self.assertEqual(sorted(i['ward'] for i in others), ['Crofton Park', 'Ladywell', 'Telegraph Hill'])   # crime only
+        self.assertEqual([i['tags'] for i in others if i['ward'] == 'Crofton Park'], [['CroftonPark', 'Lewisham']])
+        self.assertTrue(all(i['url'].endswith(i['ward'].replace(' ', '-')) for i in q))
         for i in q:
             bp.mark_posted(state, i, self.AFTER_NINE)
-        self.assertEqual(state['police_crime_for'], '2026-09')
-        self.assertEqual(self.run_police(state), [])                            # nothing twice
+        self.assertEqual(state['police_crime_for'], {w: '2026-09' for w in self.WARDS})
+        self.assertEqual(self.run_police(state), [])                     # nothing twice
+
+    def test_long_priorities_keep_whole_items_and_card_has_all(self):
+        long = [{'issue': f'<p>Priority number {n} ' + 'with many words ' * 6 + '</p>', 'issue-date': '2026-09-16T00:00:00'}
+                for n in range(3)]
+        it = [i for i in self.run_police(self.seen(), priorities=long) if i['for'].startswith('priorities:')][0]
+        self.assertTrue(it['text'].endswith('…and 2 more') or it['text'].endswith('…and 1 more'))
+        self.assertNotIn('…\n', it['text'])
+        self.assertEqual(it['card'][1].count('Priority number'), 3)
 
     def test_crime_waits_for_nine_and_unreadable_changes_nothing(self):
-        state = {'police_events': [], 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-08'}
+        state = self.seen(priorities='2026-09-16T00:00:00')
+        state['police_events']['Brockley'] = ['Brockley:?? Brockley Ward Panel Meeting:2026-12-09T19:00:00']
         q = []
-        bp.add_police(state, q, self.AFTER_NINE.replace(hour=7), set(), fetcher=self.fetcher(events=[]), poster=self.poster)
+        bp.add_police(state, q, self.AFTER_NINE.replace(hour=7), set(), fetcher=self.fetcher(), poster=self.poster)
         self.assertEqual(q, [])                                          # 7:00 UTC is 7:00 London: before 9
         bp.add_police(state, q, self.AFTER_NINE, set(), fetcher=lambda url: None, poster=self.poster)
-        self.assertEqual((q, state['police_crime_for']), ([], '2026-08'))
+        self.assertEqual((q, state['police_crime_for']['Ladywell']), ([], '2026-08'))
 
     def test_review_id_and_card(self):
-        q = self.run_police({'police_events': [], 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-09'})
-        self.assertEqual(rv.item_id(q[0]), 'police:Brockley Ward Panel Meeting:2026-12-09T19:00:00')
+        state = self.seen(priorities='2026-09-16T00:00:00', crime='2026-09')
+        q = self.run_police(state)
+        self.assertEqual(rv.item_id(q[0]), 'police:Brockley:?? Brockley Ward Panel Meeting:2026-12-09T19:00:00')
         self.assertIsNone(bp.card_image(q[0], ''))
         self.assertTrue(bp.card_fields(q[0])[1].endswith('Open Government Licence v3.0.'))
 
