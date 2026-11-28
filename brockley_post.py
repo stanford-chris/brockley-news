@@ -513,7 +513,7 @@ def uk_date(iso):
 # is top-level.
 TOWN_CENTRE_RE = re.compile(r'\bLewisham(?:\s+(?:town centre|shopping centre|High Street|market|'
                             r'station|Clock Tower|Gateway))\b', re.I)
-PREMISES_TAGS = ['Brockley', 'Lewisham', 'London']
+PREMISES_TAGS = ['Brockley', 'Lewisham']
 TAG_LIMIT = 40                   # graphemes kept back from POST_LIMIT for the tag line
 
 
@@ -535,11 +535,11 @@ def news_label(story):
 
 
 def news_tags(story):
-    """The place's own tag, then Lewisham and London: '#HonorOak #Lewisham
-    #London'. A Lewisham story gets the last two."""
+    """The place's own tag, then Lewisham: '#HonorOak #Lewisham'. A Lewisham
+    story gets #Lewisham alone. #London dropped, his call 28 November 2026."""
     place = story_place(story)
     own = [] if place.startswith('Lewisham') else [place.replace(' ', '')]
-    return own + ['Lewisham', 'London']
+    return own + ['Lewisham']
 
 
 def opening_url(fhrsid):

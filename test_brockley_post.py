@@ -233,9 +233,9 @@ class TestLabelAndTags(unittest.TestCase):
     def test_place_from_headline_then_summary(self):
         s = self.story('Christmas market returns to church in Ladywell')
         self.assertEqual((bp.news_label(s), bp.news_tags(s)),
-                         ('Ladywell · Ladywell Live', ['Ladywell', 'Lewisham', 'London']))
+                         ('Ladywell · Ladywell Live', ['Ladywell', 'Lewisham']))
         s = self.story('Parcel thieves on CCTV', 'Thieves struck in Honor Oak and Brockley')
-        self.assertEqual(bp.news_tags(s), ['HonorOak', 'Lewisham', 'London'])
+        self.assertEqual(bp.news_tags(s), ['HonorOak', 'Lewisham'])
 
     def test_se4_reads_as_brockley(self):
         self.assertEqual(bp.story_place(self.story('New bins for SE4')), 'Brockley')
@@ -244,7 +244,7 @@ class TestLabelAndTags(unittest.TestCase):
         s = self.story('Shopping centre plans halted', 'Plans for Lewisham shopping centre stop',
                        'From the Murky Depths')
         self.assertEqual((bp.news_label(s), bp.news_tags(s)),
-                         ('Lewisham town centre · From the Murky Depths', ['Lewisham', 'London']))
+                         ('Lewisham town centre · From the Murky Depths', ['Lewisham']))
         s = self.story('Cancer waits in Lewisham and Greenwich', outlet='Eastlondonlines')
         self.assertEqual(bp.news_label(s), 'Lewisham · Eastlondonlines')
 
@@ -252,7 +252,7 @@ class TestLabelAndTags(unittest.TestCase):
         _, state = bp.plan(None, [], {1: premise(1)}, NOW)
         queue, _ = bp.plan(state, [self.story('Ladywell news')], {1: premise(1), 2: premise(2)}, NOW)
         self.assertEqual([q['tags'] for q in queue],
-                         [['Ladywell', 'Lewisham', 'London'], ['Brockley', 'Lewisham', 'London']])
+                         [['Ladywell', 'Lewisham'], ['Brockley', 'Lewisham']])
 
     def test_tags_are_facets_not_plain_text(self):
         item = {'text': 'Ladywell · Ladywell Live', 'tags': ['Ladywell', 'Lewisham']}
