@@ -15,8 +15,9 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
+| Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood warnings are the exception: they go out at once, at any hour.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings are the exception: they go out at once, at any hour.
 
 ### News
 
@@ -47,6 +48,10 @@ New SE4 premises come from the FSA register (Lewisham is local authority 110). E
 
 From the Environment Agency's open flood-monitoring API, for five areas that touch Brockley (`FLOOD_AREAS`): the Ravensbourne at Lewisham (including Ladywell), the Ravensbourne alert area, the Ravensbourne at Deptford, and the two tidal Thames areas covering Deptford, New Cross Gate and Lewisham. A post goes out when a warning is raised or changes level, and when one the bot announced is lifted. It uses the Agency's own words and links the GOV.UK page for the area. Flood posts skip the first-week review and posting hours: a warning that waits for approval or for morning is late, and the text is the Agency's own. This uses Environment Agency flood and river level data from the real-time data API (Beta), under the Open Government Licence v3.0.
 
+### Weather warnings
+
+From the Met Office's RSS feed of warnings for London & South East England (`MET_WARNINGS_RSS`). A warning counts when its list of areas names Greater London or Lewisham. A post goes out when a warning is issued or changes colour, in the Met Office's own words with its valid-from and valid-to times, linked to the warning on the Met Office site. Nothing is posted when a warning ends, since each one runs to a stated time. Like flood posts, they skip the first-week review and posting hours. The first check records what is in force and posts nothing. The feed is Crown copyright; its reuse terms have not been checked.
+
 ### Weather and home sales
 
 - **Weather:** the day's forecast from [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
@@ -54,7 +59,7 @@ From the Environment Agency's open flood-monitoring API, for five areas that tou
 
 ## First-week review
 
-Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood warning posts without approval:
+Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood or weather warning posts without approval:
 
 1. Each run drafts what it would post and mails every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
 2. The answer is given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejects those two and approves the rest, and `bb none` approves everything. The skill runs `brockley_post.py --decide`.

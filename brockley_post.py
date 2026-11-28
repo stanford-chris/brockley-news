@@ -887,6 +887,8 @@ def mark_posted(state, item, now):
         state.setdefault('calico_done', []).append(item['for'])
     elif item['kind'] == 'flood':
         state.setdefault('floods', {})[item['area']] = item['level']
+    elif item['kind'] == 'metwarning':
+        state.setdefault('met_warnings', {})[item['id']] = item['colour']
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
         p = item['premises']
@@ -973,7 +975,7 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] in ('property', 'flood'):
+    if item['kind'] in ('property', 'flood', 'metwarning'):
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1029,7 +1031,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost', 'flood'):
+    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1406,12 +1408,121 @@ def add_floods(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)                 # ahead of the news
 
 
+# -- Met Office weather warnings ------------------------------------------------------
+# His pick, 28 November 2026: the Met Office's National Severe Weather Warnings,
+# from its RSS feed for London & South East England (no key). It is chosen over
+# MeteoAlarm (exact outlines, but a relay with more code) and the Weather
+# DataHub (needs a key; whether it carries warnings is unchecked, on TASKS.md).
+# A warning counts when its list of areas names Greater London or Lewisham.
+# Posts when a warning is issued or its colour changes, in the Met Office's own
+# words; nothing when it ends, since a warning runs to a stated time. The feed
+# items carry no pubDate, so parse_rss (which drops undated items) is not used.
+# The first check records what is in force and posts nothing.
+MET_WARNINGS_RSS = 'https://www.metoffice.gov.uk/public/data/PWSCache/WarningsRSS/Region/se'
+MET_PLACES = ('Greater London', 'Lewisham')
+MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
+URGENT_KINDS = ('flood', 'metwarning')
+_DAYS = {'Mon': 'Monday', 'Tue': 'Tuesday', 'Wed': 'Wednesday', 'Thu': 'Thursday', 'Fri': 'Friday',
+         'Sat': 'Saturday', 'Sun': 'Sunday'}
+_MONTHS = {m[:3]: m for m in ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                              'September', 'October', 'November', 'December')}
+_MET_DESC = re.compile(r'^(?P<what>.+?) affecting [^:]+: (?P<areas>.+?) valid from '
+                       r'(?P<from>\d{4} \w{3} \d{1,2} \w{3}) to (?P<to>\d{4} \w{3} \d{1,2} \w{3})$')
+
+
+def met_time(s):
+    """'0300 Mon 30 Nov' -> '3 a.m. Monday 30 November'; '1230 ...' -> '12:30 p.m. ...'."""
+    hhmm, day, date, month = s.split()
+    h, m = int(hhmm[:2]), hhmm[2:]
+    clock_ = f'{(h - 1) % 12 + 1}{"" if m == "00" else ":" + m} {"a.m." if h < 12 else "p.m."}'
+    return f'{clock_} {_DAYS.get(day, day)} {int(date)} {_MONTHS.get(month, month)}'
+
+
+def parse_met_warnings(text):
+    """[{id, colour, what, areas, from, to, link}] for the warnings in the feed;
+    ValueError if unreadable. An item whose description is not in the usual
+    shape is kept whole (parsed False) and matched on its text, so a London
+    warning in a new shape still posts, in the Met Office's own words."""
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        raise ValueError(str(e)) from e
+    out = []
+    for item in root.iter('item'):
+        title = ' '.join((item.findtext('title') or '').split())
+        desc = ' '.join((item.findtext('description') or '').split())
+        link = (item.findtext('link') or '').strip()
+        wid = re.search(r'[?&]id=([0-9a-fA-F-]+)', link)
+        colour = title.split(' ', 1)[0]
+        if not wid or colour not in MET_COLOURS:
+            continue
+        m = _MET_DESC.match(desc)
+        w = {'id': wid.group(1), 'colour': colour, 'link': link.replace('&referrer=rss', ''),
+             'what': m['what'] if m else title.split(' affecting ')[0],
+             'areas': m['areas'] if m else desc, 'from': '', 'to': '', 'parsed': bool(m)}
+        if m:
+            try:
+                w['from'], w['to'] = met_time(m['from']), met_time(m['to'])
+            except ValueError:
+                pass
+        out.append(w)
+    return out
+
+
+def met_item(w):
+    when = f"\n\nFrom {w['from']} to {w['to']}" if w['from'] else ''
+    body = f"{w['what']}: {w['areas']}" if w.get('parsed', True) else w['areas']
+    text = f"{MET_COLOURS[w['colour']]} {body}{when}\n\nMet Office"
+    if len(text) > POST_LIMIT - TAG_LIMIT and w.get('parsed', True):
+        # A long area list would push the times off the end: name ours, count the rest.
+        areas = [a.strip() for a in w['areas'].split(',')]
+        ours = [a for a in areas if a in MET_PLACES]
+        rest = len(areas) - len(ours)
+        body = f"{w['what']}: {', '.join(ours)} and {rest} other area{'s' if rest != 1 else ''}"
+        text = f"{MET_COLOURS[w['colour']]} {body}{when}\n\nMet Office"
+    return {'kind': 'metwarning', 'for': f"{w['id']}:{w['colour']}", 'id': w['id'], 'colour': w['colour'],
+            'text': fit(text), 'tags': ['Lewisham'], 'url': w['link'],
+            'card': (f"Met Office: {w['what']}", 'Weather warnings and advice from the Met Office.', '')}
+
+
+def met_covers(w):
+    """True when the warning's area list names Greater London or Lewisham
+    (whole names, so "Greater Londonderry" would not count)."""
+    if not w.get('parsed', True):
+        return any(re.search(rf'\b{p}\b(?! ?\w)', w['areas']) for p in MET_PLACES)
+    return any(p in [a.strip() for a in w['areas'].split(',')] for p in MET_PLACES)
+
+
+def add_met_warnings(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each Met Office warning naming Greater London or
+    Lewisham that is new or has changed colour."""
+    try:
+        warnings = parse_met_warnings(fetcher(MET_WARNINGS_RSS))
+    except (TypeError, ValueError):
+        print('Met Office warnings unreadable')
+        return
+    current = {w['id']: w for w in warnings if met_covers(w)}
+    if 'met_warnings' not in state:
+        state['met_warnings'] = {i: w['colour'] for i, w in current.items()}
+        print(f'Met Office warnings: first check, recorded {len(current)} in force, posting nothing')
+        return
+    posted = state['met_warnings']
+    for wid in [i for i in posted if i not in current]:
+        del posted[wid]                           # expired or withdrawn: forget it
+    for wid, w in current.items():
+        if posted.get(wid) == w['colour']:
+            continue
+        item = met_item(w)
+        if f'metwarning:{item["for"]}' not in held:
+            queue.insert(0, item)
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood'):
+    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1520,6 +1631,7 @@ def main():
         add_scheduled(state, queue, now, held)
         add_reposts(state, queue, now, held)
         add_floods(state, queue, now, held)
+        add_met_warnings(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
@@ -1527,8 +1639,10 @@ def main():
     # Flood warnings skip both the review and posting hours, his call 28
     # November 2026: a warning held for approval or until morning is late,
     # and the text is the Environment Agency's own, not A.I.
-    urgent = [i for i in queue if i['kind'] == 'flood']
-    queue = [i for i in queue if i['kind'] != 'flood']
+    # Met Office weather warnings join them, his call 28 November 2026
+    # ("similar to flood warnings"); the text is the Met Office's own.
+    urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
+    queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
 
     if reviewing:
         # First week: everything new becomes a draft; only approved drafts post.

@@ -740,7 +740,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +862,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1181,6 +1181,83 @@ class TestFloods(unittest.TestCase):
                                                 'of Lewisham: flood information')
         self.assertIsNone(bp.card_image(it, ''))
         self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00Z')
+
+
+MET_ITEM = """<item>
+            <title>{colour} warning of {what} affecting London &amp; South East England</title>
+            <link>https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date=2026-11-30&amp;id={wid}&amp;referrer=rss</link>
+            <description>{colour} warning of {what} affecting London &amp; South East England: {areas} valid from 0300 Mon 30 Nov to 1230 Tue 01 Dec</description>
+            <guid isPermaLink="false">x</guid>
+        </item>"""
+
+
+class TestMetWarnings(unittest.TestCase):
+    def feed(self, *items):
+        body = ''.join(MET_ITEM.format(**{'colour': 'Yellow', 'what': 'wind', 'wid': 'aaaa-1',
+                                          'areas': 'Greater London, Kent', **i}) for i in items)
+        return lambda url: f'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>{body}</channel></rss>'
+
+    def run_met(self, state, *items):
+        queue = []
+        bp.add_met_warnings(state, queue, NOW, set(), fetcher=self.feed(*items))
+        return queue
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_met(state, {}), [])
+        self.assertEqual(state['met_warnings'], {'aaaa-1': 'Yellow'})
+
+    def test_new_warning_text_and_area_filter(self):
+        q = self.run_met({'met_warnings': {}}, {}, {'wid': 'bbbb-2', 'areas': 'Kent, Surrey'},
+                         {'wid': 'cccc-3', 'areas': 'East Sussex, Greater Londonderry'})
+        self.assertEqual(len(q), 1)                                 # only the one naming Greater London
+        self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind: Greater London, Kent\n\n'
+                                       'From 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December\n\nMet Office')
+        self.assertEqual(q[0]['url'], 'https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings'
+                                      '#?date=2026-11-30&id=aaaa-1')
+        self.assertEqual(q[0]['tags'], ['Lewisham'])
+
+    def test_same_colour_is_quiet_and_upgrade_posts(self):
+        state = {'met_warnings': {'aaaa-1': 'Yellow'}}
+        self.assertEqual(self.run_met(state, {}), [])
+        q = self.run_met(state, {'colour': 'Amber'})
+        self.assertTrue(q[0]['text'].startswith('🟠 Amber warning of wind:'))
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(state['met_warnings'], {'aaaa-1': 'Amber'})
+
+    def test_gone_from_feed_is_forgotten_without_a_post(self):
+        state = {'met_warnings': {'aaaa-1': 'Yellow'}}
+        self.assertEqual(self.run_met(state), [])
+        self.assertEqual(state['met_warnings'], {})
+
+    def test_unreadable_feed_changes_nothing(self):
+        state = {'met_warnings': {'aaaa-1': 'Yellow'}}
+        for bad in (None, 'not xml'):
+            queue = []
+            bp.add_met_warnings(state, queue, NOW, set(), fetcher=lambda url: bad)
+            self.assertEqual((queue, state['met_warnings']), ([], {'aaaa-1': 'Yellow'}))
+
+    def test_odd_description_keeps_the_warning(self):
+        odd = self.feed({})(None).replace(' valid from 0300 Mon 30 Nov to 1230 Tue 01 Dec', ', until further notice')
+        q = []
+        bp.add_met_warnings({'met_warnings': {}}, q, NOW, set(), fetcher=lambda url: odd)
+        self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind affecting London & South East England: '
+                                       'Greater London, Kent, until further notice\n\nMet Office')
+
+    def test_long_area_list_keeps_the_times(self):
+        many = 'Greater London, ' + ', '.join(f'Somewhere Quite Far Away Number {n}' for n in range(12))
+        text = self.run_met({'met_warnings': {}}, {'areas': many})[0]['text']
+        self.assertEqual(text, '🟡 Yellow warning of wind: Greater London and 12 other areas\n\n'
+                               'From 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December\n\nMet Office')
+
+    def test_card_review_id_and_reject(self):
+        it = self.run_met({'met_warnings': {}}, {})[0]
+        self.assertEqual(bp.card_fields(it)[0], 'Met Office: Yellow warning of wind')
+        self.assertIsNone(bp.card_image(it, ''))
+        self.assertEqual(rv.item_id(it), 'metwarning:aaaa-1:Yellow')
+        state = {'posted': {}}
+        bp.reject_item(state, it, NOW)
+        self.assertEqual(state['met_warnings'], {'aaaa-1': 'Yellow'})
 
 
 class TestDryRun(unittest.TestCase):
