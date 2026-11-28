@@ -477,6 +477,7 @@ Rules:
 - Do not say "this story", "read more", "according to" or name the outlet.
 - Report claims as claims: if the source says someone "says" or "urges" something, keep that attribution.
 - The reader already sees the headline and the card description. Lead with a concrete detail that is in neither of them but is in the feed summary (a number, a place, a date, who is involved). If the feed summary adds nothing beyond them, write the most useful short sentence you can from the facts given, worded differently from both. Never copy a run of more than four words from the card description.
+- The line is read before the headline, so it must make sense on its own: name who or what it is about (the place, the council, the person, the event) even if the headline names them too. Repeating the subject is fine; repeating the card description's wording is not.
 - Style: no em dashes (use a colon), no Oxford comma, dates as "24 November", "percent" as one word, curly quotes.
 
 Second task: the account has already posted the stories between <posted> tags (P1, P2 and so on). For each new story, decide whether it reports the same specific event or news as a posted story or as an earlier new story in the list: the same market on the same date, the same council decision, the same incident. Sharing a topic is not enough: two different stories about council housing are not the same. If it is the same, set "same_as" to that story's label ("P3" or "N1"); otherwise null. Still write its line.
@@ -495,9 +496,10 @@ def write_lines(items, recent=(), runner=subprocess.run):
     event: the Ladywell Christmas market came from two outlets on 28
     November 2026, under different links and headlines."""
     import tempfile
-    rows = [f'N{i}. Headline: {tidy(it["title"])}\n   Card description: {it["card"][1]}\n'
-            f'   Feed summary: {summary_line(it.get("summary", ""), 600)}'
-            for i, it in enumerate(items, 1)]
+    sources = [(tidy(it['title']), it['card'][1], summary_line(it.get('summary', ''), 600))
+               for it in items]
+    rows = [f'N{i}. Headline: {h}\n   Card description: {c}\n   Feed summary: {s}'
+            for i, (h, c, s) in enumerate(sources, 1)]
     posted = [f'P{i}. {r["title"]}: {r.get("summary", "")}' for i, r in enumerate(recent, 1)]
     prompt = ('<posted>\n' + '\n'.join(posted) + '\n</posted>\n'
               '<stories>\n' + '\n'.join(rows) + '\n</stories>')
@@ -525,7 +527,12 @@ def write_lines(items, recent=(), runner=subprocess.run):
         if not 1 <= n <= len(items):
             continue
         line = g.get('line')
-        line = curly(' '.join(line.split())) if usable_line(line) else None
+        if usable_line(line) and not untraced_facts(line, sources[n - 1]):
+            line = curly(' '.join(line.split()))
+        else:
+            if usable_line(line):
+                print(f'  post line dropped, {untraced_facts(line, sources[n - 1])} not in its story')
+            line = None
         same = g.get('same_as')
         m = re.fullmatch(r'([PN])(\d+)', same.strip()) if isinstance(same, str) else None
         if m and not ((m.group(1) == 'P' and 1 <= int(m.group(2)) <= len(recent))
@@ -533,6 +540,29 @@ def write_lines(items, recent=(), runner=subprocess.run):
             m = None                       # names nothing it could be a copy of
         answers[n - 1] = (line, m.group(0) if m else None)
     return answers
+
+
+WEEKDAYS_MONTHS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+                   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+                   'September', 'October', 'November', 'December')
+
+
+def untraced_facts(line, source):
+    """Numbers, weekdays and months in a line that its own story's text does
+    not contain, as a list; empty when everything traces. His call 28
+    November 2026, after a line twice took "Saturday" from another outlet's
+    story about the same market despite the prompt forbidding it: for
+    figures and dates the code decides, not the model. Numbers compare
+    without commas ("5,805" is 5805); "£3.4m" needs 3.4, "2025/26" needs
+    2025 and 26."""
+    text = ' '.join(source) if isinstance(source, (tuple, list)) else source
+    nums = {n.replace(',', '') for n in re.findall(r'\d[\d,]*(?:\.\d+)?', text)}
+    words = {w.lower() for w in re.findall(r'[A-Za-z]+', text)}
+    missing = [n for n in re.findall(r'\d[\d,]*(?:\.\d+)?', line)
+               if n.replace(',', '').rstrip('.') not in nums]
+    missing += [w for w in re.findall(r'[A-Za-z]+', line)
+                if w in WEEKDAYS_MONTHS and w.lower() not in words]
+    return missing
 
 
 def usable_line(line):

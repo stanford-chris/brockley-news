@@ -647,11 +647,25 @@ class TestPostLines(unittest.TestCase):
         items = [news_item('A'), news_item('B'), news_item('C')]
         rows = [{'n': 1, 'line': 'Something concrete happened on Brockley Road.', 'same_as': None},
                 {'n': 2, 'line': 'Another concrete thing happened in Ladywell.', 'same_as': 'P1'},
-                {'n': 3, 'line': "The same market as before, it's on 5 December.", 'same_as': 'N1'}]
+                {'n': 3, 'line': "The same market as before, it's back again.", 'same_as': 'N1'}]
         got = bp.write_lines(items, [{'title': 'Old', 'summary': ''}], runner=line_reply(rows))
         self.assertEqual(got[0], ('Something concrete happened on Brockley Road.', None))
         self.assertEqual(got[1][1], 'P1')
-        self.assertEqual(got[2], ('The same market as before, it’s on 5 December.', 'N1'))
+        self.assertEqual(got[2], ('The same market as before, it’s back again.', 'N1'))
+
+    def test_line_with_a_borrowed_date_or_figure_dropped(self):
+        a = dict(news_item('Market is back on December 5'), summary='At St Mary’s Church.')
+        b = dict(news_item('Council homes empty'), card=('Council homes empty', '142 days in 2025/26.', ''))
+        rows = [{'n': 1, 'line': 'The market runs on Saturday 5 December at St Mary’s.', 'same_as': None},
+                {'n': 2, 'line': 'Relets took 142 days in 2025/26, up from 80 days.', 'same_as': None}]
+        got = bp.write_lines([a, b], runner=line_reply(rows))
+        self.assertEqual([got[0][0], got[1][0]], [None, None])   # Saturday; 80
+
+    def test_untraced_facts(self):
+        src = ('Children admitted', 'Mums for Lungs found 5,805 children in 2025.', '£3.4m unit, 66.5%')
+        self.assertEqual(bp.untraced_facts('5805 children in 2025, a £3.4m unit, 66.5 percent.', src), [])
+        self.assertEqual(bp.untraced_facts('On Monday 4 March, 12 more.', src), ['4', '12', 'Monday', 'March'])
+        self.assertEqual(bp.untraced_facts('Lewisham may see more of it.', src), [])   # "may" is not May
 
     def test_same_as_must_name_something_real(self):
         items = [news_item('A'), news_item('B')]
