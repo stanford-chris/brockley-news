@@ -16,6 +16,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
 | Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
 | Road works | When they appear | TfL main-road works within 1.5 km of Brockley station with closures or more than minimal impact |
+| Brockley ward police | New panel meetings and priorities as listed; crime monthly from 9:00 London | Ward panel meetings, the neighbourhood's police priorities, and a monthly count of recorded crime against a year earlier |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
@@ -58,6 +59,10 @@ From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open
 ### Windrush line and road works
 
 From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, so they skip the first-week review, but they keep posting hours. The first check of each records what is in force and posts nothing.
+
+### Brockley ward police
+
+From data.police.uk (no key, Open Government Licence v3.0), for the Met's Brockley neighbourhood (`E05013716`). A ward panel meeting posts once when it is first listed. A new set of neighbourhood priorities posts when it is issued, with the whole list in the link card if it is too long for the post. When police.uk publishes a new month of street-level crime (about two months behind), one post counts what was recorded inside the ward boundary, with the three biggest categories, each against the same month a year earlier. These go through the first-week review and posting hours. The link is the Met's area page from the API's own `url_force`; it sits behind a bot check, so the bot cannot confirm it opens.
 
 ### Weather warnings
 

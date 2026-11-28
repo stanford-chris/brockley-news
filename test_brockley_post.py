@@ -740,7 +740,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), mock.patch.object(bp, 'add_police'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +862,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), mock.patch.object(bp, 'add_police'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1431,6 +1431,73 @@ class TestTfL(unittest.TestCase):
         q = []
         bp.add_roadworks(state, q, NOW, set(), fetcher=lambda url: None)
         self.assertEqual((q, state), ([], {'roadworks': ['TIMS-1']}))
+
+
+class TestPolice(unittest.TestCase):
+    AFTER_NINE = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+    EVENT = {'title': 'Brockley Ward Panel Meeting', 'start_date': '2026-12-09T19:00:00',
+             'address': "SE8 4EA, Saint John's Vale London", 'description': None}
+    PRIORITIES = [{'issue': '<p>Reduce violence in the Lewisham Way corridor.</p>', 'issue-date': '2026-09-16T00:00:00'},
+                  {'issue': '<p>Target shoplifters &amp; repeat offenders.</p>', 'issue-date': '2026-09-16T00:00:00'},
+                  {'issue': '<p>An old one.</p>', 'issue-date': '2026-06-01T00:00:00'}]
+
+    def fetcher(self, events=None, priorities=None, month='2026-09-01'):
+        import json
+        pages = {'/events': [self.EVENT] if events is None else events,
+                 '/priorities': self.PRIORITIES if priorities is None else priorities,
+                 'crime-last-updated': {'date': month},
+                 '/boundary': [{'latitude': '51.46', 'longitude': '-0.03'}, {'latitude': '51.47', 'longitude': '-0.04'}]}
+        def get(url):
+            for k, v in pages.items():
+                if url.endswith(k):
+                    return json.dumps(v)
+        return get
+
+    def poster(self, url, form):
+        import json
+        cats = {'2026-09': ['violent-crime'] * 3 + ['shoplifting'] * 2 + ['drugs'] + ['burglary'],
+                '2025-09': ['violent-crime'] * 2 + ['shoplifting'] * 4}[form['date']]
+        return json.dumps([{'category': c} for c in cats])
+
+    def run_police(self, state, **kw):
+        q = []
+        bp.add_police(state, q, self.AFTER_NINE, set(), fetcher=self.fetcher(**kw), poster=self.poster)
+        return q
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_police(state), [])
+        self.assertEqual(state, {'police_events': ['Brockley Ward Panel Meeting:2026-12-09T19:00:00'],
+                                 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-09'})
+
+    def test_new_meeting_priorities_and_month(self):
+        state = {'police_events': [], 'police_priorities': '2026-06-01T00:00:00', 'police_crime_for': '2026-08'}
+        q = self.run_police(state)
+        self.assertEqual([i['text'] for i in q], [
+            "👮 Brockley Ward Panel Meeting: Wednesday 9 December, 7:00 p.m., Saint John's Vale London, SE8 4EA.",
+            '👮 Brockley ward police priorities, set 16 September:\n\n• Reduce violence in the Lewisham Way corridor.'
+            '\n• Target shoplifters & repeat offenders.',
+            '👮 Brockley ward, September 2026: 7 crimes and anti-social behaviour incidents recorded, against 6 in '
+            'September 2025.\n\nViolence and sexual offences: 3 (2)\nShoplifting: 2 (4)\nDrugs: 1 (0)'
+            '\n\nThe same month a year earlier in brackets.'])
+        for i in q:
+            bp.mark_posted(state, i, self.AFTER_NINE)
+        self.assertEqual(state['police_crime_for'], '2026-09')
+        self.assertEqual(self.run_police(state), [])                            # nothing twice
+
+    def test_crime_waits_for_nine_and_unreadable_changes_nothing(self):
+        state = {'police_events': [], 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-08'}
+        q = []
+        bp.add_police(state, q, self.AFTER_NINE.replace(hour=7), set(), fetcher=self.fetcher(events=[]), poster=self.poster)
+        self.assertEqual(q, [])                                          # 7:00 UTC is 7:00 London: before 9
+        bp.add_police(state, q, self.AFTER_NINE, set(), fetcher=lambda url: None, poster=self.poster)
+        self.assertEqual((q, state['police_crime_for']), ([], '2026-08'))
+
+    def test_review_id_and_card(self):
+        q = self.run_police({'police_events': [], 'police_priorities': '2026-09-16T00:00:00', 'police_crime_for': '2026-09'})
+        self.assertEqual(rv.item_id(q[0]), 'police:Brockley Ward Panel Meeting:2026-12-09T19:00:00')
+        self.assertIsNone(bp.card_image(q[0], ''))
+        self.assertTrue(bp.card_fields(q[0])[1].endswith('Open Government Licence v3.0.'))
 
 
 class TestDryRun(unittest.TestCase):

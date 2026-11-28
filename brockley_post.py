@@ -894,6 +894,13 @@ def mark_posted(state, item, now):
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
+    elif item['kind'] == 'police':
+        if item['for'].startswith('crime:'):
+            state['police_crime_for'] = item['month']
+        elif item['for'].startswith('priorities:'):
+            state['police_priorities'] = item['issued']
+        else:
+            state['police_events'] = sorted(set(state.get('police_events', [])) | {item['for']})
     elif item['kind'] == 'planning':
         state['planning_for'] = item['for']
         for k, ids in (('planning_new', item['new_ids']), ('planning_decided', item['decided_ids'])):
@@ -984,7 +991,7 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] in ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks'):
+    if item['kind'] in ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police'):
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1040,7 +1047,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks'):
+    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1736,6 +1743,159 @@ def add_roadworks(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)
 
 
+# -- police.uk: Brockley ward ------------------------------------------------------------
+# His pick, 28 November 2026, from the sources searched that day: the Met's
+# Brockley neighbourhood (E05013716) on data.police.uk (no key, Open Government
+# Licence v3.0). Three things, all through the review and posting hours:
+#   - a ward panel meeting, once, when it is first listed;
+#   - the neighbourhood's priorities, when a new set is issued;
+#   - a monthly count of recorded crime and anti-social behaviour inside the
+#     ward boundary, against the same month a year earlier (a fact needs a
+#     comparison), when police.uk publishes a new month (about two months behind).
+# The link is the Met's area page, from the API's own url_force; it sits behind
+# a bot check, so the bot cannot confirm it opens (28 November 2026).
+POLICE_API = 'https://data.police.uk/api'
+POLICE_HOOD = 'metropolitan/E05013716'
+POLICE_LINK = 'https://www.met.police.uk/area/your-area/met/Lewisham/Brockley'
+POLICE_CREDIT = 'police.uk data, Open Government Licence v3.0'
+POLICE_FROM_HOUR = 9
+CRIME_NAMES = {'anti-social-behaviour': 'Anti-social behaviour', 'bicycle-theft': 'Bicycle theft',
+               'burglary': 'Burglary', 'criminal-damage-arson': 'Criminal damage and arson', 'drugs': 'Drugs',
+               'other-theft': 'Other theft', 'possession-of-weapons': 'Possession of weapons',
+               'public-order': 'Public order', 'robbery': 'Robbery', 'shoplifting': 'Shoplifting',
+               'theft-from-the-person': 'Theft from the person', 'vehicle-crime': 'Vehicle crime',
+               'violent-crime': 'Violence and sexual offences', 'other-crime': 'Other crime'}
+
+
+def police_card(title):
+    return (title, f'Brockley Safer Neighbourhood Team, Metropolitan Police. {POLICE_CREDIT}.', '')
+
+
+def plain(htmltext):
+    return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', htmltext or '')).split())
+
+
+def police_events(state, queue, held, fetcher):
+    try:
+        events = json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/events'))
+        assert isinstance(events, list)
+    except (TypeError, ValueError, AssertionError):
+        print('police events unreadable')
+        return
+    keys = {f"{e.get('title')}:{e.get('start_date')}": e for e in events if e.get('start_date')}
+    if 'police_events' not in state:
+        state['police_events'] = sorted(keys)
+        print(f'police events: first check, recorded {len(keys)}, posting nothing')
+        return
+    for key, e in keys.items():
+        if key in state['police_events'] or f'police:{key}' in held:
+            continue
+        try:
+            start = datetime.fromisoformat(e['start_date'])
+        except ValueError:
+            continue
+        when = f"{long_day(start)}, {clock(start.strftime('%Y-%m-%dT%H:%M'))}"
+        where = ', '.join(x.strip() for x in reversed((e.get('address') or '').split(',')) if x.strip())
+        text = f"👮 {e.get('title') or 'Police meeting'}: {when}" + (f', {where}' if where else '') + '.'
+        if e.get('description'):
+            text += f"\n\n{plain(e['description'])}"
+        queue.append({'kind': 'police', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS, 'url': POLICE_LINK,
+                      'card': police_card('Brockley ward: your local police')})
+
+
+def police_priorities(state, queue, held, fetcher):
+    try:
+        items = json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/priorities'))
+        assert isinstance(items, list)
+    except (TypeError, ValueError, AssertionError):
+        print('police priorities unreadable')
+        return
+    issued = max((i.get('issue-date') or '' for i in items), default='')
+    if not issued:
+        return
+    if 'police_priorities' not in state:
+        state['police_priorities'] = issued
+        print('police priorities: first check, recorded, posting nothing')
+        return
+    key = f'priorities:{issued}'
+    if state['police_priorities'] == issued or f'police:{key}' in held:
+        return
+    current = [plain(i.get('issue')) for i in items if (i.get('issue-date') or '') == issued and i.get('issue')]
+    d = datetime.fromisoformat(issued)
+    head = f'👮 Brockley ward police priorities, set {d.day} {d:%B}:'
+    text = head + '\n' + ''.join(f'\n• {x}' for x in current)
+    card = police_card('Brockley ward: police priorities')
+    if len(text) > POST_LIMIT - TAG_LIMIT:                     # the whole list goes in the card
+        card = (card[0], ' '.join(current) + ' ' + card[1], '')
+    queue.append({'kind': 'police', 'for': key, 'issued': issued, 'text': fit(text), 'tags': SCHEDULED_TAGS,
+                  'url': POLICE_LINK, 'card': card})
+
+
+def police_post(url, form):
+    """POSTs a form to data.police.uk (the ward boundary is too long for a GET)."""
+    cmd = ['curl', '-sL', '-f', '--max-time', '60', '-A', UA, '--data-binary', '@-', url]
+    try:
+        r = subprocess.run(cmd, input=urllib.parse.urlencode(form), capture_output=True, text=True, timeout=70)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+def crime_counts(month, poly, poster):
+    """Counter of category -> count for one month inside the boundary, or None."""
+    try:
+        crimes = json.loads(poster(f'{POLICE_API}/crimes-street/all-crime', {'poly': poly, 'date': month}))
+        return Counter(c['category'] for c in crimes)
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def police_crime(state, queue, held, now, fetcher, poster):
+    london = now.astimezone(LONDON)
+    if london.hour < POLICE_FROM_HOUR:
+        return
+    try:
+        month = json.loads(fetcher(f'{POLICE_API}/crime-last-updated'))['date'][:7]
+    except (TypeError, ValueError, KeyError):
+        print('police.uk last-updated unreadable')
+        return
+    if 'police_crime_for' not in state:
+        state['police_crime_for'] = month
+        print(f'police crime: first check, recorded {month}, posting nothing')
+        return
+    key = f'crime:{month}'
+    if state['police_crime_for'] == month or f'police:{key}' in held:
+        return
+    try:
+        poly = ':'.join(f"{p['latitude']},{p['longitude']}"
+                        for p in json.loads(fetcher(f'{POLICE_API}/{POLICE_HOOD}/boundary')))
+    except (TypeError, ValueError, KeyError):
+        print('police boundary unreadable')
+        return
+    year_before = f'{int(month[:4]) - 1}{month[4:]}'
+    now_c, then_c = crime_counts(month, poly, poster), crime_counts(year_before, poly, poster)
+    if not now_c or then_c is None:
+        print(f'police crime for {month} unreadable or empty')
+        return
+    d = datetime.strptime(month, '%Y-%m')
+    n, n0 = sum(now_c.values()), sum(then_c.values())
+    text = (f'👮 Brockley ward, {d:%B %Y}: {n} crimes and anti-social behaviour incidents recorded, '
+            f'against {n0} in {d:%B} {d.year - 1}.\n')
+    for cat, k in now_c.most_common(3):
+        text += f"\n{CRIME_NAMES.get(cat, cat.replace('-', ' ').capitalize())}: {k} ({then_c.get(cat, 0)})"
+    text += '\n\nThe same month a year earlier in brackets.'
+    queue.append({'kind': 'police', 'for': key, 'month': month, 'text': fit(text), 'tags': SCHEDULED_TAGS,
+                  'url': POLICE_LINK, 'card': police_card(f'Brockley ward: crime, {d:%B %Y}')})
+
+
+def add_police(state, queue, now, held, fetcher=fetch, poster=police_post):
+    """Ward panel meetings, new priorities and the monthly crime count for
+    Brockley ward, queued behind the news."""
+    police_events(state, queue, held, fetcher)
+    police_priorities(state, queue, held, fetcher)
+    police_crime(state, queue, held, now, fetcher, poster)
+
+
 # -- Met Office weather warnings ------------------------------------------------------
 # His pick, 28 November 2026: the Met Office's National Severe Weather Warnings,
 # from its RSS feed for London & South East England (no key). It is chosen over
@@ -1851,7 +2011,7 @@ def reject_item(state, item, now):
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
     if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
-                        'roadworks'):
+                        'roadworks', 'police'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1964,6 +2124,7 @@ def main():
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
         add_roadworks(state, queue, now, held)
+        add_police(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
