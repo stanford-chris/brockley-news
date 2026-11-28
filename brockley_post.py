@@ -1636,7 +1636,8 @@ def add_planning(state, queue, now, held, item_for=planning_item):
 # cleared. Road works: TfL lists only main roads (113 London-wide on 28 November
 # 2026, one within 1.5 km); a post goes out for a new one within 1.5 km of
 # Brockley station that has closures or is worse than "Minimal". Both skip the
-# first-week review (TfL's own words) but wait for posting hours. The first
+# first-week review and posting hours, his call 28 November 2026 (TfL's own
+# words, and a disruption held until morning is late). The first
 # check records what is in force and posts nothing.
 TFL_CREDIT = 'Powered by TfL Open Data'
 WINDRUSH_API = 'https://api.tfl.gov.uk/Line/windrush/Status'
@@ -1646,7 +1647,6 @@ ROADS_LINK = 'https://tfl.gov.uk/traffic/status/'
 BROCKLEY_STATION = (51.4645, -0.0375)
 ROADS_KM = 1.5
 ROAD_QUIET = ('Minimal', 'No impact')
-REVIEW_FREE_KINDS = ('windrush', 'roadworks')
 
 
 def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
@@ -1909,7 +1909,7 @@ def add_police(state, queue, now, held, fetcher=fetch, poster=police_post):
 MET_WARNINGS_RSS = 'https://www.metoffice.gov.uk/public/data/PWSCache/WarningsRSS/Region/se'
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
-URGENT_KINDS = ('flood', 'metwarning')
+URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks')
 _DAYS = {'Mon': 'Monday', 'Tue': 'Tuesday', 'Wed': 'Wednesday', 'Thu': 'Thursday', 'Fri': 'Friday',
          'Sat': 'Saturday', 'Sun': 'Sunday'}
 _MONTHS = {m[:3]: m for m in ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
@@ -2133,13 +2133,10 @@ def main():
     # November 2026: a warning held for approval or until morning is late,
     # and the text is the Environment Agency's own, not A.I.
     # Met Office weather warnings join them, his call 28 November 2026
-    # ("similar to flood warnings"); the text is the Met Office's own.
+    # ("similar to flood warnings"); the text is the Met Office's own. So do
+    # TfL's line disruptions and road works, his call the same day.
     urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
     queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
-    # TfL posts skip the review (TfL's own words) but keep posting hours; out
-    # of hours they are not marked, so the next run in hours finds them again.
-    review_free = [i for i in queue if i['kind'] in REVIEW_FREE_KINDS]
-    queue = [i for i in queue if i['kind'] not in REVIEW_FREE_KINDS]
 
     if reviewing:
         # First week: everything new becomes a draft; only approved drafts post.
@@ -2152,8 +2149,7 @@ def main():
         fresh = queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours else []
         add_lines(fresh, state.get('recent', []))
         add_coverage(fresh)
-    queue_now = urgent + (review_free if in_hours else []) \
-        + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
+    queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
     if not in_hours and (approved or fresh or (queue and not reviewing)):
         print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 

@@ -949,18 +949,14 @@ class TestReview(unittest.TestCase):
         self.assertEqual(state['floods'], {'064FWF43Lewisham': 2})
         self.assertNotIn(rv.item_id(flood), state['review']['held'])
 
-    def test_tfl_skips_review_but_keeps_hours(self):
+    def test_tfl_skips_review_and_hours(self):
         tfl = {'kind': 'roadworks', 'for': 'TIMS-1', 'text': 'x', 'tags': [], 'url': 'https://t', 'card': ('a', 'b', '')}
-        base = lambda: {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
-                        'review': {'held': {}, 'approved': [], 'last_mail': None}}
-        night = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)
-        state = base()
-        send, _ = self.run_main(state, [dict(tfl)], night)
-        self.assertEqual(send.call_args_list, [])                       # out of hours: waits
-        self.assertNotIn('roadworks:TIMS-1', state['review']['held'])    # and is not made a draft
-        state = base()
-        send, _ = self.run_main(state, [dict(tfl)], datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc))
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, _ = self.run_main(state, [dict(tfl), news_item('Story', 'https://s')],
+                                datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc))
         self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['roadworks'])
+        self.assertNotIn('roadworks:TIMS-1', state['review']['held'])
         self.assertEqual(state['roadworks'], ['TIMS-1'])
 
     def test_review_ends_on_5_december_london(self):

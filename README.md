@@ -21,7 +21,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings are the exception: they go out at once, at any hour. TfL posts skip the first-week review but keep posting hours.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings and TfL posts are the exception: they go out at once, at any hour.
 
 ### News
 
@@ -58,7 +58,7 @@ From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open
 
 ### Windrush line and road works
 
-From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, so they skip the first-week review, but they keep posting hours. The first check of each records what is in force and posts nothing.
+From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, and a disruption held until morning is late, so they skip the first-week review and posting hours. The first check of each records what is in force and posts nothing.
 
 ### Brockley ward police
 
@@ -75,7 +75,7 @@ From the Met Office's RSS feed of warnings for London & South East England (`MET
 
 ## First-week review
 
-Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood or weather warning posts without approval:
+Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood or weather warning or a TfL post goes out without approval:
 
 1. Each run drafts what it would post and mails every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
 2. The answer is given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejects those two and approves the rest, and `bb none` approves everything. The skill runs `brockley_post.py --decide`.
