@@ -131,6 +131,11 @@ def preview_png(page, runner=subprocess.run):
 def mail(drafts, previews, send=subprocess.run, log=print):
     """Mails the numbered drafts. drafts: [(id, item, text)]; previews:
     {id: png path}. True if the mail went."""
+    # Only the bot itself mails: on 28 November 2026 a test that drove main()
+    # without stubbing the scheduled posts sent him a real review mail.
+    if send is subprocess.run and Path(sys.argv[0]).name != 'brockley_post.py':
+        log('review mail NOT sent: not running as brockley_post.py')
+        return False
     n = len(drafts)
     head = (f'{n} Brockley Beat post{"s" if n != 1 else ""} waiting. Nothing posts until you decide. '
             'Reply in Claude with the numbers to REJECT (“bb 2, 4”), or “bb none” to approve them all; '

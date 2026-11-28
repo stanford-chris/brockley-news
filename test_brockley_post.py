@@ -915,6 +915,12 @@ class TestReview(unittest.TestCase):
         self.assertEqual(sent['rows'][0][1]['card'][0], 'JOVA')
         self.assertIn(rv.item_id(queue[0]), state['review']['held'])
 
+    def test_mail_refuses_outside_the_bot(self):
+        # The test runner's argv[0] is not brockley_post.py, so a real send is refused.
+        with mock.patch.object(rv.subprocess, 'run') as run:
+            self.assertFalse(rv.mail([('news:x', news_item(), 'text')], {}, send=rv.subprocess.run))
+        run.assert_not_called()
+
     def test_review_ends_on_5_december_london(self):
         self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
         self.assertFalse(rv.in_review(datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)))
