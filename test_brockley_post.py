@@ -61,6 +61,23 @@ class TestNews(unittest.TestCase):
         stories, _ = bp.collect_news(NOW, f)
         self.assertEqual([s['scope'] for s in stories], ['borough'])
 
+    def test_councillor_counts_in_lewisham_context_only(self):
+        f = fetcher_for({
+            LETTER: rss(('Councillors back new crossing', 'https://l.co.uk/x', NOW,
+                         'Cllr Rotimi Skyers said residents had waited years.')),
+            STANDARD: rss(('Kate Anderson wins award', 'https://standard.co.uk/k', NOW,
+                           'The Hackney baker was honoured.'),
+                          ('Ed Sutton on the Lewisham budget', 'https://standard.co.uk/e', NOW)),
+        })
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual({s['title']: s['scope'] for s in stories},
+                         {'Councillors back new crossing': 'brockley',
+                          'Ed Sutton on the Lewisham budget': 'brockley'})
+
+    def test_councillor_full_name_only(self):
+        self.assertFalse(bp.is_local('Hannah Fry switches on lights', in_lewisham=True))
+        self.assertTrue(bp.is_local('El Fry questions the mayor', in_lewisham=True))
+
     def test_obituary_excluded(self):
         self.assertFalse(bp.is_local('M. Brockley obituary (2026)'))
 

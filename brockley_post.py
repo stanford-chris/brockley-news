@@ -94,6 +94,23 @@ PLACES = ('Brockley', 'Crofton Park', 'Hilly Fields', 'Honor Oak', 'Ladywell',
           'Telegraph Hill', 'SE4')
 PLACE_RE = re.compile(r'\b(?:' + '|'.join(re.escape(p) for p in PLACES) + r')\b', re.I)
 LEWISHAM_RE = re.compile(r'\bLewisham\b', re.I)
+# Councillors for Brockley ward and the three wards that share the Brockley
+# area, his call 28 November 2026. A story naming one counts as Brockley
+# news, but only from a Lewisham-only feed or alongside the word Lewisham:
+# Kate Anderson or Ed Sutton in a London-wide paper may be someone else.
+# Full names only: Hannah Fry was in a digest headline that day. From the
+# 7 May 2026 election, plus the Crofton Park by-election of 18 June 2026
+# (Esther Lie, after Liam Shrivastava became mayor); source Wikipedia's
+# results tables, which cite the council. Next full election May 2030;
+# update after any by-election.
+COUNCILLORS = {
+    'Brockley': ('Ade Adewunmi', 'Rotimi Skyers', 'El Fry'),
+    'Telegraph Hill': ('Kate Anderson', 'Becky Sanders', 'Nick Torry'),
+    'Ladywell': ('Shireen Asaw', 'Ed Sutton', 'Robin Mcghee'),
+    'Crofton Park': ('Natalie Thomas', 'Aaron Regisford', 'Esther Lie'),
+}
+COUNCILLOR_RE = re.compile(r'\b(?:' + '|'.join(re.escape(n) for names in COUNCILLORS.values()
+                                               for n in names) + r')\b', re.I)
 # Feeds that cover only the borough: every story in them is a candidate
 # for the borough check, whether or not it says "Lewisham".
 LEWISHAM_FEEDS = {
@@ -204,12 +221,15 @@ def link_key(link):
     return 'u:' + p.netloc.lower().removeprefix('www.') + p.path.rstrip('/')
 
 
-def is_local(title, summary=''):
-    """A Brockley-area place in the headline or summary. "Obituary" aside:
-    Brockley is also a surname (an Albany, NY one reached Google News)."""
+def is_local(title, summary='', in_lewisham=False):
+    """A Brockley-area place in the headline or summary, or (in_lewisham:
+    the story is from a Lewisham-only feed or names Lewisham) one of the
+    area's councillors. "Obituary" aside: Brockley is also a surname (an
+    Albany, NY one reached Google News)."""
     if 'obituary' in title.lower():
         return False
-    return bool(PLACE_RE.search(title) or PLACE_RE.search(summary))
+    text = title + ' ' + summary
+    return bool(PLACE_RE.search(text) or (in_lewisham and COUNCILLOR_RE.search(text)))
 
 
 def collect_news(now, fetcher=fetch):
@@ -230,9 +250,11 @@ def collect_news(now, fetcher=fetch):
         for it in items:
             if it['published'] < cutoff or it['published'] > now + timedelta(hours=1):
                 continue
-            if is_local(it['title'], it['summary']):
+            in_lewisham = bool(url in LEWISHAM_FEEDS
+                               or LEWISHAM_RE.search(it['title'] + ' ' + it['summary']))
+            if is_local(it['title'], it['summary'], in_lewisham):
                 scope = 'brockley'
-            elif url in LEWISHAM_FEEDS or LEWISHAM_RE.search(it['title'] + ' ' + it['summary']):
+            elif in_lewisham:
                 scope = 'borough'
             else:
                 continue
