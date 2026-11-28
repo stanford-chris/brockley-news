@@ -721,6 +721,57 @@ class TestPostLines(unittest.TestCase):
         self.assertIn(bp.title_key('Same market'), state['posted'])
 
 
+class TestCoverage(unittest.TestCase):
+    P = {'name': 'Wing’s of King’s', 'street': 'Brockley Road', 'fhrsid': 9}
+
+    def story(self, title, summary='', days=0, outlet='Ladywell Live', link='https://ll/x'):
+        return {'title': title, 'summary': summary, 'outlet': outlet, 'link': link,
+                'published': NOW - timedelta(days=days)}
+
+    def test_name_and_street_needed(self):
+        self.assertIsNone(bp.find_coverage(self.P, [self.story("Wing's of King's opens in Catford")]))
+        self.assertIsNone(bp.find_coverage(self.P, [self.story('New shop on Brockley Road')]))
+        self.assertEqual(bp.find_coverage(self.P, [self.story("Wing's of King's opens", 'On Brockley Road.')]),
+                         ('Ladywell Live', 'https://ll/x'))
+
+    def test_newest_story_wins(self):
+        old = self.story('Wing’s of King’s on Brockley Road', days=5, outlet='Old', link='https://o')
+        new = self.story('Wing’s of King’s on Brockley Road', days=1, outlet='New', link='https://n')
+        self.assertEqual(bp.find_coverage(self.P, [old, new]), ('New', 'https://n'))
+
+    def test_short_name_or_no_street_never_searched(self):
+        s = [self.story('JO on Brockley Road')]
+        self.assertIsNone(bp.find_coverage(dict(self.P, name='JO'), s))
+        self.assertIsNone(bp.find_coverage(dict(self.P, street=''), [self.story("Wing's of King's")]))
+
+    def test_name_needs_word_boundary(self):
+        p = dict(self.P, name='LYS', street='Turnham Road')
+        self.assertIsNone(bp.find_coverage(p, [self.story('Analysis of Turnham Road traffic')]))
+
+    def test_covered_line_is_a_link(self):
+        item = {'text': 'New in SE4: LYS, a pub or bar on Turnham Road.', 'tags': ['Brockley'],
+                'coverage': ('Ladywell Live', 'https://ll/lys')}
+        tb = bp.post_text(item)
+        self.assertEqual(tb.build_text(),
+                         'New in SE4: LYS, a pub or bar on Turnham Road.\nCovered by Ladywell Live\n#Brockley')
+        links = [f for f in tb.build_facets() if hasattr(f.features[0], 'uri')]
+        raw = tb.build_text().encode()
+        self.assertEqual([(raw[f.index.byte_start:f.index.byte_end].decode(), f.features[0].uri) for f in links],
+                         [('Ladywell Live', 'https://ll/lys')])
+
+    def test_only_premises_items_searched(self):
+        calls = []
+        def fetcher(url, **kw):
+            calls.append(url)
+            return None
+        bp.add_coverage([news_item()], fetcher)
+        self.assertEqual(calls, [])
+        item = {'kind': 'opening', 'premises': dict(self.P)}
+        bp.add_coverage([item], fetcher)
+        self.assertEqual(len(calls), len(bp.FEEDS))
+        self.assertNotIn('coverage', item)
+
+
 class TestDryRun(unittest.TestCase):
     def test_dry_run_writes_no_state(self):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \

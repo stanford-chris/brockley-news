@@ -596,6 +596,51 @@ def street_of(e):
     return ''
 
 
+# Coverage of a new or newly rated place, his pick 28 November 2026 (option 1
+# of four): a story in one of the bot's own feeds that names the business AND
+# its street. The street is required: on name alone, "Tesco" matched a
+# Greenwich housing story that day. Measured then: 0 of the 130 SE4 premises
+# were in that day's 146 feed items, so expect this to find something rarely.
+# Searched only for food premises posts going out this run.
+def feed_items(fetcher=fetch):
+    """Every item in every feed, whatever its date or place, with its outlet."""
+    items = []
+    for outlet, url in FEEDS:
+        text = fetcher(url)
+        try:
+            items += [dict(it, outlet=outlet) for it in (parse_rss(text) if text else [])]
+        except ValueError:
+            continue
+    return items
+
+
+def find_coverage(p, items):
+    """(outlet, link) of the newest story naming the place and its street, or None."""
+    if len(p['name']) < 3 or not p['street']:
+        return None
+    name_re = re.compile(r'(?<!\w)' + re.escape(p['name'].replace('’', "'")) + r'(?!\w)', re.I)
+    street_re = re.compile(r'\b' + re.escape(p['street']) + r'\b', re.I)
+    hits = [it for it in items
+            if name_re.search((it['title'] + ' ' + it['summary']).replace('’', "'"))
+            and street_re.search(it['title'] + ' ' + it['summary'])]
+    if not hits:
+        return None
+    best = max(hits, key=lambda it: it['published'])
+    return best['outlet'], best['link']
+
+
+def add_coverage(items, fetcher=fetch):
+    """Sets 'coverage' on food premises items a feed story covers."""
+    premises = [it for it in items if it['kind'] != 'news']
+    if not premises:
+        return
+    stories = feed_items(fetcher)
+    for it in premises:
+        found = find_coverage(it['premises'], stories)
+        if found:
+            it['coverage'] = found
+
+
 def premises_info(e):
     """What the posts and the card need from a register entry."""
     address = ', '.join(p.strip() for p in (e.get('AddressLine1'), e.get('AddressLine2'))
@@ -978,6 +1023,10 @@ def post_text(item):
     from atproto import client_utils
     tb = client_utils.TextBuilder()
     tb.text(item['text'])
+    if item.get('coverage'):
+        outlet, link = item['coverage']
+        tb.text('\nCovered by ')
+        tb.link(outlet, link)
     # A Claude-written line says so on the post itself, his call 28 November
     # 2026: feed readers never see the bio. The label fallback and the food
     # premises posts are not A.I.-written and carry no marker.
@@ -1025,6 +1074,7 @@ def main():
             print(f'{len(queue) - MAX_PER_RUN} more wait for the next run')
 
     add_lines(queue_now, state.get('recent', []))
+    add_coverage(queue_now)
 
     if args.dry_run:
         for item in queue:
@@ -1032,6 +1082,8 @@ def main():
             if item.get('duplicate_of'):
                 mark = f'SKIP: same story as {item["duplicate_of"]}'
             tags = ' '.join([AI_MARKER] * bool(item.get('ai')) + ['#' + g for g in item.get('tags', [])])
+            if item.get('coverage'):
+                tags = f'Covered by {item["coverage"][0]}: {item["coverage"][1]}\n        ' + tags
             print(f'[{mark}] {item["text"]}' + (f'\n        {tags}' if tags else '')
                   + f'\n        {item["url"]}')
             if item['kind'] != 'news':      # the drawn card, to look at (data/ is gitignored)
