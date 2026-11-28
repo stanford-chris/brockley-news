@@ -76,6 +76,7 @@ WINDOW_HOURS = 48                # a story older than this is never posted
 KEEP_DAYS = 14                   # how long a posted story is remembered
 MAX_IMAGE_BYTES = 950_000
 POST_LIMIT = 300                 # Bluesky's limit, in graphemes
+SUMMARY_LIMIT = 200              # a link card's description, when it comes from the feed
 
 # (outlet, feed). All checked live 28 November 2026; every one is filtered
 # by PLACES.
@@ -506,17 +507,27 @@ def fit(text, limit=POST_LIMIT):
 
 def og_tags(page):
     """{og:title, og:description, og:image} from an HTML page, either
-    attribute order."""
-    tags = {}
+    attribute order. With no og:image, twitter:image, then itemprop="image"
+    stands in: Eastlondonlines' article pages carry only the last (checked
+    28 November 2026, his call to keep the outlet and fix its cards)."""
+    tags, spare = {}, {}
     for m in re.finditer(r'<meta\s[^>]*>', page, re.I):
         tag = m.group(0)
-        prop = re.search(r'(?:property|name)=["\'](og:(?:title|description|image))["\']', tag, re.I)
+        prop = re.search(r'(?:property|name|itemprop)=["\']'
+                         r'(og:(?:title|description|image)|twitter:image|image)["\']', tag, re.I)
         # Match the closing quote to the opening one: content="It's on" was
         # cut to "It" by a pattern that stopped at either kind (found 28
         # November 2026 by a test).
         content = re.search(r'content=(["\'])(.*?)\1', tag, re.I | re.S)
-        if prop and content and prop.group(1).lower() not in tags:
-            tags[prop.group(1).lower()] = html.unescape(content.group(2)).strip()
+        if not (prop and content):
+            continue
+        key = prop.group(1).lower()
+        target = tags if key.startswith('og:') else spare
+        target.setdefault(key, html.unescape(content.group(2)).strip())
+    if not tags.get('og:image'):
+        image = spare.get('twitter:image') or spare.get('image')
+        if image:
+            tags['og:image'] = image
     return tags
 
 
@@ -587,7 +598,7 @@ def plan(state, stories, premises, now):
                 del awaiting[fid]
 
     queue = [{'kind': 'news', 'text': fit(tidy(s['title'])), 'url': s['link'], 'keys': s['keys'],
-              'outlet': s['outlet'], 'title': s['title']}
+              'outlet': s['outlet'], 'title': s['title'], 'summary': s['summary']}
              for s in stories if not any(k in state['posted'] for k in s['keys'])
              and (s['scope'] == 'brockley' or borough_yes(verdicts, s))]
     queue += [{'kind': 'opening', 'text': fit(opening_text(p)), 'url': opening_url(p['fhrsid']),
@@ -687,19 +698,32 @@ def login(retries=4, client_class=None, password_for=None, session_path=None):
 
 def card_fields(item, fetcher=fetch):
     """(title, description, image URL or '') for the link card. The page's
-    own tags where it can be read; else the headline and the outlet."""
-    tags = {}
-    page = fetcher(item['url'])
-    if page:
-        tags = og_tags(page)
+    own tags where it can be read; else the headline, the feed's summary
+    (Eastlondonlines' pages carry no og tags, checked 28 November 2026),
+    and last the outlet's name."""
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
     page = fetcher(item['url'])
-    if page:
-        tags = og_tags(page)
+    tags = og_tags(page) if page else {}
     title = tidy(strip_outlet(tags.get('og:title') or '', item['outlet'])) or tidy(item['title'])
-    description = curly(tags.get('og:description') or item['outlet'])
+    description = curly(tags.get('og:description') or summary_line(item.get('summary', ''))
+                        or item['outlet'])
     return title, description, tags.get('og:image', '')
+
+
+# "Report by Elia Kabanov and Alisha Pediaksheva A third of..." opened an
+# Eastlondonlines summary, 28 November 2026. Two-word names only, so the
+# capital A of "A third" is not taken for part of a name.
+BYLINE_RE = re.compile(r"^(?:Report|Reporting|Words|Story|Written)\s+by\s+[A-Z][\w'’-]+\s+[A-Z][\w'’-]+"
+                       r"(?:,?\s+(?:and\s+)?[A-Z][\w'’-]+\s+[A-Z][\w'’-]+)*[\s:.,-]+(?=[A-Z0-9“\"])")
+
+
+def summary_line(summary, limit=SUMMARY_LIMIT):
+    """A feed summary, byline off, cut to a card's length at a word boundary."""
+    summary = BYLINE_RE.sub('', ' '.join(summary.split()))
+    if len(summary) <= limit:
+        return summary
+    return summary[:limit].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
 
 
 def premises_card_text(item):
@@ -735,11 +759,36 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     return (renderer or brockley_card.render)(card_info(item))
 
 
+def shrink_image(data, runner=subprocess.run):
+    """A picture over MAX_IMAGE_BYTES as a 1200-pixel JPEG, or None. Four of
+    Eastlondonlines' ten pictures were over it on 28 November 2026 (up to
+    1.1 MB) and were being dropped, as any outlet's large picture was. sips
+    ships with macOS."""
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / 'in', Path(d) / 'out.jpg'
+            src.write_bytes(data)
+            # Smaller and rougher until it fits; a photo fits at the first.
+            for size, quality in (('1200', '80'), ('1000', '70'), ('800', '60')):
+                out.unlink(missing_ok=True)
+                runner(['sips', '-Z', size, '-s', 'format', 'jpeg', '-s', 'formatOptions', quality,
+                        str(src), '--out', str(out)], capture_output=True, timeout=60)
+                small = out.read_bytes() if out.exists() else b''
+                if 2000 < len(small) <= MAX_IMAGE_BYTES:
+                    return small
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None
+
+
 def send(client, item):
     from atproto import models
     title, description, image_url = card_fields(item)
     thumb = None
     data = card_image(item, image_url)
+    if data and len(data) > MAX_IMAGE_BYTES:
+        data = shrink_image(data)
     if data:
         if 2000 < len(data) <= MAX_IMAGE_BYTES:
             try:

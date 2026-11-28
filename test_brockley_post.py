@@ -318,6 +318,63 @@ class TestDrawnCard(unittest.TestCase):
         self.assertLess(len(png), bp.MAX_IMAGE_BYTES)
 
 
+class TestCardFallbacks(unittest.TestCase):
+    """Eastlondonlines' pages carry no og tags, only itemprop="image"."""
+    ITEM = {'kind': 'news', 'url': 'https://e.co.uk/a', 'title': 'Bakerloo money',
+            'outlet': 'Eastlondonlines',
+            'summary': 'Report by Elia Kabanov and Alisha Pediaksheva A third of patients waited.'}
+
+    def test_itemprop_image_used_when_no_og_image(self):
+        page = '<meta itemprop="image" content="https://e.co.uk/p.jpg" />'
+        self.assertEqual(bp.og_tags(page)['og:image'], 'https://e.co.uk/p.jpg')
+
+    def test_og_image_wins_over_the_others(self):
+        page = ('<meta itemprop="image" content="/i.jpg"><meta name="twitter:image" content="/t.jpg">'
+                '<meta property="og:image" content="/o.jpg">')
+        self.assertEqual(bp.og_tags(page)['og:image'], '/o.jpg')
+        self.assertEqual(bp.og_tags(page[:-len('<meta property="og:image" content="/o.jpg">')])['og:image'],
+                         '/t.jpg')
+
+    def test_feed_summary_used_without_byline(self):
+        title, desc, image = bp.card_fields(self.ITEM, lambda url: '<meta itemprop="image" content="/p.jpg">')
+        self.assertEqual((title, desc, image), ('Bakerloo money', 'A third of patients waited.', '/p.jpg'))
+
+    def test_outlet_name_last_resort(self):
+        item = dict(self.ITEM, summary='')
+        self.assertEqual(bp.card_fields(item, lambda url: None)[1], 'Eastlondonlines')
+
+    def test_summary_cut_at_a_word(self):
+        line = bp.summary_line('word ' * 100)
+        self.assertLessEqual(len(line), bp.SUMMARY_LIMIT + 1)
+        self.assertTrue(line.endswith('word…'))
+
+    def test_byline_rule_leaves_ordinary_openings(self):
+        for s in ('Reports by residents show a rise', 'A Lewisham club by the river'):
+            self.assertEqual(bp.summary_line(s), s)
+
+    def test_queued_news_carries_summary(self):
+        _, state = bp.plan(None, [], None, NOW)
+        s = make_story('Brockley thing', 'https://l.co.uk/q', summary='What happened.')
+        queue, _ = bp.plan(state, [s], None, NOW)
+        self.assertEqual(queue[0]['summary'], 'What happened.')
+
+    def test_failed_shrink_is_none(self):
+        self.assertIsNone(bp.shrink_image(b'x' * 10, runner=lambda *a, **k: None))
+
+    def test_real_shrink_of_a_big_picture(self):
+        import os, struct, zlib
+        w = h = 1100
+        raw = b''.join(b'\0' + os.urandom(w * 3) for _ in range(h))
+        def chunk(k, d):
+            return struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+        png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+               + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+        self.assertGreater(len(png), bp.MAX_IMAGE_BYTES)
+        small = bp.shrink_image(png)
+        self.assertTrue(small and small.startswith(b'\xff\xd8'))
+        self.assertLessEqual(len(small), bp.MAX_IMAGE_BYTES)
+
+
 def claude_reply(result, cost=0.01, is_error=False):
     import json
     out = json.dumps({'result': result, 'total_cost_usd': cost, 'is_error': is_error})
