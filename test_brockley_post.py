@@ -26,9 +26,11 @@ LETTER = bp.FEEDS[0][1]
 STANDARD = 'https://www.standard.co.uk/news/london/rss'
 
 
-def premise(i, name='Cafe', btype='Restaurant/Cafe/Canteen', pc='SE4 1AA'):
+def premise(i, name='Cafe', btype='Restaurant/Cafe/Canteen', pc='SE4 1AA',
+            rating='AwaitingInspection', rating_date='1901-01-01T00:00:00'):
     return {'FHRSID': i, 'BusinessName': name, 'BusinessType': btype,
-            'AddressLine1': f'{i} Brockley Road', 'AddressLine2': 'London', 'PostCode': pc}
+            'AddressLine1': f'{i} Brockley Road', 'AddressLine2': 'London', 'PostCode': pc,
+            'RatingValue': rating, 'RatingDate': rating_date}
 
 
 class TestNews(unittest.TestCase):
@@ -128,8 +130,8 @@ class TestPlan(unittest.TestCase):
         queue, state = bp.plan(state, [self.story('New Lewisham story', 'https://l.co.uk/n')],
                                {1: premise(1), 2: premise(2, 'Brockley Bakes')}, NOW)
         self.assertEqual([q['kind'] for q in queue], ['news', 'opening'])
-        self.assertEqual(queue[1]['text'], 'New on the food hygiene register in SE4: '
-                                           'Brockley Bakes, restaurant or café, 2 Brockley Road.')
+        self.assertEqual(queue[1]['text'], 'New in SE4: Brockley Bakes, a restaurant or café '
+                                           'on Brockley Road.')
         self.assertEqual(queue[1]['url'], 'https://ratings.food.gov.uk/business/2')
 
     def test_posted_is_not_queued_again_and_pending_survives(self):
@@ -165,6 +167,155 @@ class TestPlan(unittest.TestCase):
         _, state = bp.plan(None, [self.story('Old Lewisham')], None, NOW - timedelta(days=bp.KEEP_DAYS + 1))
         _, state = bp.plan(state, [], None, NOW)
         self.assertEqual(state['posted'], {})
+
+
+WORDS = {'tuesday', 'sundae', 'saunders', 'the', 'max', 'fund', 'raiser', 'on'}
+
+
+class TestTidy(unittest.TestCase):
+    def test_obvious_typos_fixed(self):
+        self.assertEqual(bp.fix_typos('Brockly Max fund-raiser on Tuesday Novermber 24', WORDS),
+                         'Brockley Max fund-raiser on Tuesday November 24')
+
+    def test_swapped_letters_and_case_kept(self):
+        self.assertEqual(bp.fix_typos('LADYWLEL and lewisahm', WORDS), 'LADYWELL and lewisham')
+
+    def test_short_and_dictionary_words_left_alone(self):
+        # Avril and Marcy are one slip from April and March but too short;
+        # sundae is one slip from Sunday but a real word.
+        self.assertEqual(bp.fix_typos('Avril, Marcy and a sundae', WORDS), 'Avril, Marcy and a sundae')
+
+    def test_no_word_list_means_no_changes(self):
+        self.assertEqual(bp.fix_typos('Brockly', set()), 'Brockly')
+
+    def test_ambiguous_word_left_alone(self):
+        with mock.patch.object(bp, 'TYPO_VOCAB', ('Brockley', 'Brockles')):
+            self.assertEqual(bp.fix_typos('Brockle', WORDS), 'Brockle')
+
+    def test_real_word_list_keeps_ordinary_words(self):
+        text = 'Council homes empty for nearly five months as thousands wait'
+        self.assertEqual(bp.fix_typos(text), text)
+
+    def test_curly_quotes(self):
+        self.assertEqual(bp.curly('Wing\'s of King\'s "best" (\'new\')'),
+                         'Wing’s of King’s “best” (‘new’)')
+
+    def test_outlet_trimmed_from_card_title(self):
+        self.assertEqual(bp.strip_outlet('Big news - Ladywell Live', 'Ladywell Live'), 'Big news')
+        self.assertEqual(bp.strip_outlet('Big news | Salamander News', 'Salamander News'), 'Big news')
+        self.assertEqual(bp.strip_outlet('Live music in Ladywell', 'Ladywell Live'),
+                         'Live music in Ladywell')
+
+    def test_news_card_fields_tidied(self):
+        page = ('<meta property="og:title" content="Show in Brockly Max - Ladywell Live">'
+                '<meta property="og:description" content="It\'s on">')
+        item = {'kind': 'news', 'url': 'https://x', 'title': 'Show', 'outlet': 'Ladywell Live'}
+        with mock.patch.object(bp, '_words', WORDS | {'show', 'in'}):
+            title, desc, _ = bp.card_fields(item, lambda url: page)
+        self.assertEqual((title, desc), ('Show in Brockley Max', 'It’s on'))
+
+    def test_queued_headline_tidied_but_keys_are_not(self):
+        _, state = bp.plan(None, [], None, NOW)
+        s = make_story("Brockly's show", 'https://l.co.uk/t')
+        with mock.patch.object(bp, '_words', WORDS):
+            queue, _ = bp.plan(state, [s], None, NOW)
+        self.assertEqual(queue[0]['text'], 'Brockley’s show')
+        self.assertEqual(queue[0]['keys'], s['keys'])
+
+
+class TestPremises(unittest.TestCase):
+    def test_street_from_address(self):
+        self.assertEqual(bp.street_of({'AddressLine1': '50A Turnham Road'}), 'Turnham Road')
+        self.assertEqual(bp.street_of({'AddressLine1': 'St Andrews United Reformed Church',
+                                       'AddressLine2': 'Brockley Road'}), 'Brockley Road')
+        self.assertEqual(bp.street_of({'AddressLine1': 'UNIT 3, 12-14 COULGATE STREET'}),
+                         'Coulgate Street')
+        self.assertEqual(bp.street_of({'AddressLine1': 'Foo Court', 'AddressLine2': 'London'}), '')
+
+    def test_opening_without_street_gives_address(self):
+        p = bp.premises_info(dict(premise(7), AddressLine1='Foo Court'))
+        self.assertEqual(bp.opening_text(p), 'New in SE4: Cafe, a restaurant or café, Foo Court.')
+
+    def announced(self):
+        """State after LYS (id 2) was announced while awaiting inspection."""
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2, 'LYS')}, NOW)
+        bp.mark_posted(state, queue[0], NOW)
+        return state
+
+    def test_first_rating_queues_follow_up_once(self):
+        state = self.announced()
+        self.assertIn('2', state['fsa_awaiting'])
+        queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2, 'LYS')}, NOW)
+        self.assertEqual(queue, [])                       # still awaiting
+        rated = {1: premise(1), 2: premise(2, 'LYS', rating='5', rating_date='2026-11-12T00:00:00')}
+        queue, state = bp.plan(state, [], rated, NOW)
+        self.assertEqual([q['kind'] for q in queue], ['rating'])
+        self.assertEqual(queue[0]['text'],
+                         'LYS on Brockley Road just got its first food hygiene rating: 5 out of 5.')
+        self.assertEqual(bp.card_fields(queue[0])[:2],
+                         ('LYS', 'Food hygiene rating: 5 out of 5, inspected 12 November 2026.'))
+        bp.mark_posted(state, queue[0], NOW)
+        queue, _ = bp.plan(state, [], rated, NOW)
+        self.assertEqual(queue, [])
+
+    def test_awaiting_publication_is_not_a_rating(self):
+        state = self.announced()
+        queue, _ = bp.plan(state, [], {1: premise(1), 2: premise(2, rating='AwaitingPublication')}, NOW)
+        self.assertEqual(queue, [])
+
+    def test_place_rated_before_announcement_gets_no_follow_up(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        regs = {1: premise(1), 2: premise(2, rating='4')}
+        queue, state = bp.plan(state, [], regs, NOW)
+        self.assertEqual(bp.card_fields(queue[0])[1],
+                         'Restaurant or café on Brockley Road. Food hygiene rating: 4 out of 5.')
+        self.assertIn('4 out of 5', bp.card_info(queue[0])['status'])
+        bp.mark_posted(state, queue[0], NOW)
+        self.assertEqual(state.get('fsa_awaiting', {}), {})
+
+    def test_pending_opening_picks_up_a_rating(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        _, state = bp.plan(state, [], {1: premise(1), 2: premise(2)}, NOW)   # queued, not posted
+        queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2, rating='3')}, NOW)
+        self.assertEqual(queue[0]['premises']['rating'], '3')
+        bp.mark_posted(state, queue[0], NOW)
+        self.assertEqual(state.get('fsa_awaiting', {}), {})
+
+    def test_awaiting_given_up_after_a_year(self):
+        state = self.announced()
+        later = NOW + timedelta(days=bp.AWAIT_DAYS + 1)
+        _, state = bp.plan(state, [], {1: premise(1)}, later)     # gone from the register
+        self.assertEqual(state['fsa_awaiting'], {})
+
+    def test_register_down_keeps_awaiting(self):
+        state = self.announced()
+        _, state = bp.plan(state, [], None, NOW + timedelta(days=bp.AWAIT_DAYS + 1))
+        self.assertIn('2', state['fsa_awaiting'])
+
+
+class TestDrawnCard(unittest.TestCase):
+    def test_name_escaped(self):
+        import brockley_card
+        page = brockley_card.card_html({'mode': 'opening', 'name': '<b>Cafe</b> & Co',
+                                        'kind': 'takeaway', 'street': 'Brockley Road'})
+        self.assertIn('&lt;b&gt;Cafe&lt;/b&gt; &amp; Co', page)
+        self.assertIn('BROCKLEY ROAD <span>SE4</span>', page)
+
+    def test_failed_render_is_none(self):
+        import brockley_card
+        self.assertIsNone(brockley_card.render({'mode': 'rating', 'name': 'X', 'kind': 'shop',
+                                                'street': '', 'rating': '5'},
+                                               runner=lambda *a, **k: None))
+
+    @unittest.skipUnless(Path('/Applications/Google Chrome.app').exists(), 'needs Chrome')
+    def test_real_render_is_a_card_sized_png(self):
+        import brockley_card, struct
+        png = brockley_card.render({'mode': 'rating', 'name': 'LYS', 'kind': 'pub or bar',
+                                    'street': 'Turnham Road', 'rating': '5'})
+        self.assertTrue(png and png.startswith(b'\x89PNG'))
+        self.assertEqual(struct.unpack('>II', png[16:24]), (1200, 628))
+        self.assertLess(len(png), bp.MAX_IMAGE_BYTES)
 
 
 def claude_reply(result, cost=0.01, is_error=False):

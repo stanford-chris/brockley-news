@@ -23,6 +23,13 @@ Two lanes, each post a headline or a line of text above a link card:
 2. Openings. Premises in SE4 that are new on the Food Standards Agency's
    hygiene register (Lewisham is local authority 110). The register has no
    "registered on" date, so "new" means an FHRSID this bot has not seen.
+   Each carries a drawn picture card (brockley_card.py), and a place
+   announced while awaiting inspection gets a second post when its first
+   rating appears (his call, 28 November 2026).
+
+Headlines and card titles have obvious typos in local names, months and
+days corrected, straight quotes curled, and the outlet's name trimmed from
+the end of a card title (tidy, strip_outlet).
 
 Sources were chosen 28 November 2026 after checking each live. Google News
 is left out: its links go through news.google.com, and turning one into the
@@ -222,6 +229,88 @@ def link_key(link):
     return 'u:' + p.netloc.lower().removeprefix('www.') + p.path.rstrip('/')
 
 
+# -- tidying what is posted -----------------------------------------------------
+# Obvious typos in local names, months and days are corrected, his call
+# 28 November 2026, after a Ladywell Live headline that day read "Brockly Max
+# fund-raiser on Tuesday Novermber 24". A word is changed only when it has 6
+# or more letters, is not in the Mac's word list, and is one slip (a letter
+# added, dropped, changed or two swapped) from exactly one word below. Short
+# words are left alone: "Avril" and "Marcy" are one slip from April and
+# March. Councillors' surnames are not in the list: "Saunders" is one slip
+# from Sanders. Only what is posted is tidied, never the dedupe keys.
+TYPO_VOCAB = ('Brockley', 'Crofton', 'Ladywell', 'Lewisham', 'Catford', 'Deptford',
+              'Sydenham', 'Greenwich', 'Peckham', 'Bakerloo', 'Overground',
+              'January', 'February', 'March', 'April', 'August', 'September', 'October',
+              'November', 'December', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
+              'Friday', 'Saturday', 'Sunday')
+WORDS_FILE = Path('/usr/share/dict/words')
+_words = None
+
+
+def dictionary_words():
+    """Lower-cased words from the Mac's word list; empty if unreadable, which
+    turns typo fixing off rather than letting it change real words."""
+    global _words
+    if _words is None:
+        try:
+            _words = {w.strip().lower() for w in WORDS_FILE.read_text(encoding='utf-8').split()}
+        except OSError:
+            _words = set()
+    return _words
+
+
+def one_slip(a, b):
+    """True if a and b differ by one added, dropped or changed letter, or by
+    two neighbouring letters swapped."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+def fix_typos(text, words=None):
+    words = dictionary_words() if words is None else words
+    if not words:
+        return text
+    vocab = {v.lower() for v in TYPO_VOCAB}
+
+    def repl(m):
+        w = m.group(0)
+        lw = w.lower()
+        if len(w) < 6 or lw in words or lw in vocab:
+            return w
+        hits = [v for v in TYPO_VOCAB if one_slip(lw, v.lower())]
+        if len(hits) != 1:
+            return w
+        v = hits[0]
+        return v.upper() if w.isupper() else v if w[0].isupper() else v.lower()
+    return re.sub(r'[A-Za-z]+', repl, text)
+
+
+def curly(text):
+    """Straight quotes and apostrophes to curly ones (house style)."""
+    text = re.sub(r'(^|[\s(\[])"', r'\1“', text).replace('"', '”')
+    return re.sub(r"(^|[\s(\[])'", r'\1‘', text).replace("'", '’')
+
+
+def tidy(text):
+    return curly(fix_typos(text))
+
+
+def strip_outlet(title, outlet):
+    """'Headline - Ladywell Live' -> 'Headline': the outlet name some sites
+    add to their page titles, which the card already shows as its link."""
+    return re.sub(r'\s+[-–—|:]\s+' + re.escape(outlet) + r'\s*$', '', title, flags=re.I).strip()
+
+
 def is_local(title, summary='', in_lewisham=False):
     """A Brockley-area place in the headline or summary, or (in_lewisham:
     the story is from a Lewisham-only feed or names Lewisham) one of the
@@ -351,12 +440,60 @@ def judge_borough(state, stories, now, asker=ask_claude):
 
 # -- composing ----------------------------------------------------------------
 
-def opening_text(e):
-    name = ' '.join((e.get('BusinessName') or '').split())
+# Food premises posts, his pick 28 November 2026: shorter text ("New in SE4:
+# LYS, a pub or bar on Turnham Road.") over the register's own wording, a
+# drawn picture card (brockley_card.py), and a second post when a place the
+# bot announced gets its first hygiene rating.
+STREET_WORDS = ('Road', 'Street', 'Lane', 'Hill', 'Rise', 'Grove', 'Way', 'Avenue', 'Place',
+                'Parade', 'Terrace', 'Gardens', 'Crescent', 'Close', 'Mews', 'Row', 'Walk',
+                'Square', 'Vale', 'Drive', 'Cross', 'Broadway')
+# An optional flat or unit, an optional house number ("50A", "12-14"), then
+# a street ending in one of STREET_WORDS. Court, Park and Green are left
+# out: they name buildings ("Foo Court") as often as streets.
+STREET_RE = re.compile(r'^(?:(?:flat|unit|units|shop)\s+[\w/-]+,?\s+)?'
+                       r'(?:\d+[a-z]?(?:\s*-\s*\d+[a-z]?)?,?\s+)?'
+                       r'(.+?\b(?:' + '|'.join(STREET_WORDS) + r'))\s*$', re.I)
+RATINGS = ('0', '1', '2', '3', '4', '5')     # FHRS scores; anything else is not a rating
+AWAIT_DAYS = 365                             # follow a place this long for its first rating
+
+
+def street_of(e):
+    """'Turnham Road' from an entry's address lines, or '' if none reads as
+    a street (the bare number goes: the card and post name the street)."""
+    for f in ('AddressLine1', 'AddressLine2', 'AddressLine3'):
+        m = STREET_RE.match(' '.join((e.get(f) or '').split()).strip(' ,'))
+        if m:
+            s = m.group(1)
+            return s.title() if s.isupper() else s
+    return ''
+
+
+def premises_info(e):
+    """What the posts and the card need from a register entry."""
     address = ', '.join(p.strip() for p in (e.get('AddressLine1'), e.get('AddressLine2'))
                         if p and p.strip() and p.strip().lower() != 'london')
-    kind = FSA_TYPES[e['BusinessType']]
-    return f'New on the food hygiene register in SE4: {name}, {kind}, {address}.'
+    return {'fhrsid': int(e['FHRSID']), 'name': curly(' '.join((e.get('BusinessName') or '').split())),
+            'kind': FSA_TYPES[e['BusinessType']], 'street': street_of(e), 'address': address,
+            'rating': str(e.get('RatingValue') or ''), 'rating_date': (e.get('RatingDate') or '')[:10]}
+
+
+def opening_text(p):
+    where = f' on {p["street"]}' if p['street'] else f', {p["address"]}'
+    return f'New in SE4: {p["name"]}, a {p["kind"]}{where}.'
+
+
+def rating_text(p):
+    where = f' on {p["street"]}' if p['street'] else ' in SE4'
+    return f'{p["name"]}{where} just got its first food hygiene rating: {p["rating"]} out of 5.'
+
+
+def uk_date(iso):
+    """'2026-11-12' -> '12 November 2026', or '' if unreadable."""
+    try:
+        d = datetime.strptime(iso, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return ''
+    return f'{d.day} {d:%B %Y}'
 
 
 def opening_url(fhrsid):
@@ -374,9 +511,12 @@ def og_tags(page):
     for m in re.finditer(r'<meta\s[^>]*>', page, re.I):
         tag = m.group(0)
         prop = re.search(r'(?:property|name)=["\'](og:(?:title|description|image))["\']', tag, re.I)
-        content = re.search(r'content=["\']([^"\']*)["\']', tag, re.I)
+        # Match the closing quote to the opening one: content="It's on" was
+        # cut to "It" by a pattern that stopped at either kind (found 28
+        # November 2026 by a test).
+        content = re.search(r'content=(["\'])(.*?)\1', tag, re.I | re.S)
         if prop and content and prop.group(1).lower() not in tags:
-            tags[prop.group(1).lower()] = html.unescape(content.group(1)).strip()
+            tags[prop.group(1).lower()] = html.unescape(content.group(2)).strip()
     return tags
 
 
@@ -422,19 +562,38 @@ def plan(state, stories, premises, now):
         else:
             new = sorted(set(premises) - seen)
             if len(new) <= FSA_MAX_NEW:
-                state['fsa_pending'] += [{'fhrsid': i, 'text': opening_text(premises[i]),
-                                          'name': ' '.join(premises[i]['BusinessName'].split())}
-                                         for i in new]
+                state['fsa_pending'] += [premises_info(premises[i]) for i in new]
             else:
                 print(f'register: {len(new)} new IDs at once, taken as a reload, none posted')
             state['fsa_seen'] = sorted(seen | set(premises))
+        # An opening still waiting to post carries its latest rating, so its
+        # card never says "awaiting" about a place already rated.
+        for p in state['fsa_pending']:
+            if p['fhrsid'] in premises:
+                p['rating'] = str(premises[p['fhrsid']].get('RatingValue') or '')
+                p['rating_date'] = (premises[p['fhrsid']].get('RatingDate') or '')[:10]
+        # Places announced while awaiting inspection: a first rating queues
+        # the follow-up. A place gone from the register just waits out
+        # AWAIT_DAYS, in case it is a blip.
+        awaiting = state.setdefault('fsa_awaiting', {})
+        rating_pending = state.setdefault('fsa_rating_pending', [])
+        wait_cutoff = (now - timedelta(days=AWAIT_DAYS)).isoformat()
+        for fid, a in list(awaiting.items()):
+            e = premises.get(int(fid))
+            if e and str(e.get('RatingValue')) in RATINGS:
+                rating_pending.append(premises_info(e))
+                del awaiting[fid]
+            elif a['since'] < wait_cutoff:
+                del awaiting[fid]
 
-    queue = [{'kind': 'news', 'text': fit(s['title']), 'url': s['link'], 'keys': s['keys'],
+    queue = [{'kind': 'news', 'text': fit(tidy(s['title'])), 'url': s['link'], 'keys': s['keys'],
               'outlet': s['outlet'], 'title': s['title']}
              for s in stories if not any(k in state['posted'] for k in s['keys'])
              and (s['scope'] == 'brockley' or borough_yes(verdicts, s))]
-    queue += [{'kind': 'opening', 'text': fit(p['text']), 'url': opening_url(p['fhrsid']),
-               'fhrsid': p['fhrsid'], 'name': p.get('name', '')} for p in state['fsa_pending']]
+    queue += [{'kind': 'opening', 'text': fit(opening_text(p)), 'url': opening_url(p['fhrsid']),
+               'fhrsid': p['fhrsid'], 'premises': p} for p in state['fsa_pending']]
+    queue += [{'kind': 'rating', 'text': fit(rating_text(p)), 'url': opening_url(p['fhrsid']),
+               'fhrsid': p['fhrsid'], 'premises': p} for p in state.get('fsa_rating_pending', [])]
     return queue, state
 
 
@@ -447,8 +606,15 @@ def mark_posted(state, item, now):
     if item['kind'] == 'news':
         for k in item['keys']:
             state['posted'][k] = now.isoformat()
-    else:
+    elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
+        p = item['premises']
+        if p['rating'] not in RATINGS:
+            state.setdefault('fsa_awaiting', {})[str(p['fhrsid'])] = {
+                'name': p['name'], 'since': now.isoformat()}
+    else:
+        state['fsa_rating_pending'] = [p for p in state.get('fsa_rating_pending', [])
+                                       if p['fhrsid'] != item['fhrsid']]
 
 
 # -- posting ------------------------------------------------------------------
@@ -526,23 +692,56 @@ def card_fields(item, fetcher=fetch):
     page = fetcher(item['url'])
     if page:
         tags = og_tags(page)
-    if item['kind'] == 'news':
-        title = tags.get('og:title') or item['title']
-        description = tags.get('og:description') or item['outlet']
-    else:
-        # The register's pages carry no og tags (checked 28 November 2026).
-        title = item.get('name') or 'Food hygiene rating'
-        description = 'Food hygiene rating: Food Standards Agency'
+    if item['kind'] != 'news':
+        return premises_card_text(item) + ('',)
+    page = fetcher(item['url'])
+    if page:
+        tags = og_tags(page)
+    title = tidy(strip_outlet(tags.get('og:title') or '', item['outlet'])) or tidy(item['title'])
+    description = curly(tags.get('og:description') or item['outlet'])
     return title, description, tags.get('og:image', '')
+
+
+def premises_card_text(item):
+    """(title, description) for a food premises link card. The register's
+    pages carry no og tags (checked 28 November 2026), so the bot writes them."""
+    p = item['premises']
+    kind = p['kind'][:1].upper() + p['kind'][1:]
+    where = f' on {p["street"]}' if p['street'] else ''
+    if item['kind'] == 'rating':
+        when = uk_date(p.get('rating_date'))
+        return p['name'], (f'Food hygiene rating: {p["rating"]} out of 5'
+                           + (f', inspected {when}.' if when else '.'))
+    if p['rating'] in RATINGS:
+        return p['name'], f'{kind}{where}. Food hygiene rating: {p["rating"]} out of 5.'
+    return p['name'], f'{kind}{where}. Awaiting its first food hygiene inspection.'
+
+
+def card_info(item):
+    """What brockley_card draws for a food premises post."""
+    p = item['premises']
+    rated = p['rating'] in RATINGS
+    return {'mode': item['kind'], 'name': p['name'], 'kind': p['kind'], 'street': p['street'],
+            'rating': p['rating'],
+            'status': f'Food hygiene rating<br>{p["rating"]} out of 5' if rated else ''}
+
+
+def card_image(item, image_url, fetcher=fetch, renderer=None):
+    """Picture bytes for the link card, or None: the outlet's own picture for
+    news, a drawn card for food premises."""
+    if item['kind'] == 'news':
+        return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
+    import brockley_card
+    return (renderer or brockley_card.render)(card_info(item))
 
 
 def send(client, item):
     from atproto import models
-    title, description, image = card_fields(item)
+    title, description, image_url = card_fields(item)
     thumb = None
-    if image:
-        data = fetch(urllib.parse.urljoin(item['url'], image), binary=True)
-        if data and 2000 < len(data) <= MAX_IMAGE_BYTES:
+    data = card_image(item, image_url)
+    if data:
+        if 2000 < len(data) <= MAX_IMAGE_BYTES:
             try:
                 thumb = client.upload_blob(data).blob
             except Exception as exc:          # a card without a picture still posts
@@ -589,6 +788,13 @@ def main():
         for item in queue:
             mark = 'POST' if item in queue_now else 'wait'
             print(f'[{mark}] {item["text"]}\n        {item["url"]}')
+            if item['kind'] != 'news':      # the drawn card, to look at (data/ is gitignored)
+                png = card_image(item, '')
+                out = STATE_FILE.parent / 'dry-run' / f'{item["kind"]}-{item["fhrsid"]}.png'
+                if png:
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(png)
+                print(f'        card: {out if png else "render failed"}')
         if not queue:
             print('nothing new')
         return 0
