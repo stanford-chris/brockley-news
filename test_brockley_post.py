@@ -217,13 +217,52 @@ class TestTidy(unittest.TestCase):
             title, desc, _ = bp.card_fields(item, lambda url: page)
         self.assertEqual((title, desc), ('Show in Brockley Max', 'It’s on'))
 
-    def test_queued_headline_tidied_but_keys_are_not(self):
+    def test_typo_place_still_labels_and_keys_untouched(self):
         _, state = bp.plan(None, [], None, NOW)
         s = make_story("Brockly's show", 'https://l.co.uk/t')
         with mock.patch.object(bp, '_words', WORDS):
             queue, _ = bp.plan(state, [s], None, NOW)
-        self.assertEqual(queue[0]['text'], 'Brockley’s show')
+        self.assertEqual(queue[0]['text'], 'Brockley · The Lewisham Letter')
         self.assertEqual(queue[0]['keys'], s['keys'])
+
+
+class TestLabelAndTags(unittest.TestCase):
+    def story(self, title, summary='', outlet='Ladywell Live'):
+        return dict(make_story(title, summary=summary), outlet=outlet)
+
+    def test_place_from_headline_then_summary(self):
+        s = self.story('Christmas market returns to church in Ladywell')
+        self.assertEqual((bp.news_label(s), bp.news_tags(s)),
+                         ('Ladywell · Ladywell Live', ['Ladywell', 'Lewisham', 'London']))
+        s = self.story('Parcel thieves on CCTV', 'Thieves struck in Honor Oak and Brockley')
+        self.assertEqual(bp.news_tags(s), ['HonorOak', 'Lewisham', 'London'])
+
+    def test_se4_reads_as_brockley(self):
+        self.assertEqual(bp.story_place(self.story('New bins for SE4')), 'Brockley')
+
+    def test_borough_and_town_centre(self):
+        s = self.story('Shopping centre plans halted', 'Plans for Lewisham shopping centre stop',
+                       'From the Murky Depths')
+        self.assertEqual((bp.news_label(s), bp.news_tags(s)),
+                         ('Lewisham town centre · From the Murky Depths', ['Lewisham', 'London']))
+        s = self.story('Cancer waits in Lewisham and Greenwich', outlet='Eastlondonlines')
+        self.assertEqual(bp.news_label(s), 'Lewisham · Eastlondonlines')
+
+    def test_queue_items_carry_tags(self):
+        _, state = bp.plan(None, [], {1: premise(1)}, NOW)
+        queue, _ = bp.plan(state, [self.story('Ladywell news')], {1: premise(1), 2: premise(2)}, NOW)
+        self.assertEqual([q['tags'] for q in queue],
+                         [['Ladywell', 'Lewisham', 'London'], ['Brockley', 'Lewisham', 'London']])
+
+    def test_tags_are_facets_not_plain_text(self):
+        item = {'text': 'Ladywell · Ladywell Live', 'tags': ['Ladywell', 'Lewisham']}
+        tb = bp.post_text(item)
+        self.assertEqual(tb.build_text(), 'Ladywell · Ladywell Live\n#Ladywell #Lewisham')
+        facets = tb.build_facets()
+        self.assertEqual([f.features[0].tag for f in facets], ['Ladywell', 'Lewisham'])
+        raw = tb.build_text().encode()
+        self.assertEqual([raw[f.index.byte_start:f.index.byte_end].decode() for f in facets],
+                         ['#Ladywell', '#Lewisham'])
 
 
 class TestPremises(unittest.TestCase):
@@ -568,7 +607,7 @@ class TestCard(unittest.TestCase):
         self.assertEqual(bp.card_fields(item, lambda url: None), ('Headline', 'My London', ''))
 
     def test_long_text_trimmed(self):
-        self.assertEqual(len(bp.fit('x' * 400)), bp.POST_LIMIT)
+        self.assertEqual(len(bp.fit('x' * 400)), bp.POST_LIMIT - bp.TAG_LIMIT)
 
 
 class TestDryRun(unittest.TestCase):

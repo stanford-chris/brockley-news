@@ -505,11 +505,48 @@ def uk_date(iso):
     return f'{d.day} {d:%B %Y}'
 
 
+# News post text, his pick 28 November 2026: a label naming the place and
+# the outlet ("Ladywell · Ladywell Live") rather than the headline again,
+# since the link card already shows the headline. Hashtags follow on a line
+# of their own, his call the same day ("will want to add tags regardless").
+# Top-level posts only carry them into hashtag feeds, and every post here
+# is top-level.
+TOWN_CENTRE_RE = re.compile(r'\bLewisham(?:\s+(?:town centre|shopping centre|High Street|market|'
+                            r'station|Clock Tower|Gateway))\b', re.I)
+PREMISES_TAGS = ['Brockley', 'Lewisham', 'London']
+TAG_LIMIT = 40                   # graphemes kept back from POST_LIMIT for the tag line
+
+
+def story_place(story):
+    """The Brockley-area place a story names (headline first, then summary),
+    'Lewisham town centre', or 'Lewisham'. SE4 reads as Brockley."""
+    for text in (story['title'], story.get('summary', '')):
+        m = PLACE_RE.search(fix_typos(text))          # "Brockly Max" is Brockley
+        if m:
+            place = next(p for p in PLACES if p.lower() == m.group(0).lower())
+            return 'Brockley' if place == 'SE4' else place
+    if TOWN_CENTRE_RE.search(story['title'] + ' ' + story.get('summary', '')):
+        return 'Lewisham town centre'
+    return 'Lewisham'
+
+
+def news_label(story):
+    return f'{story_place(story)} · {story["outlet"]}'
+
+
+def news_tags(story):
+    """The place's own tag, then Lewisham and London: '#HonorOak #Lewisham
+    #London'. A Lewisham story gets the last two."""
+    place = story_place(story)
+    own = [] if place.startswith('Lewisham') else [place.replace(' ', '')]
+    return own + ['Lewisham', 'London']
+
+
 def opening_url(fhrsid):
     return f'https://ratings.food.gov.uk/business/{fhrsid}'
 
 
-def fit(text, limit=POST_LIMIT):
+def fit(text, limit=POST_LIMIT - TAG_LIMIT):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + '…'
 
 
@@ -605,13 +642,15 @@ def plan(state, stories, premises, now):
             elif a['since'] < wait_cutoff:
                 del awaiting[fid]
 
-    queue = [{'kind': 'news', 'text': fit(tidy(s['title'])), 'url': s['link'], 'keys': s['keys'],
-              'outlet': s['outlet'], 'title': s['title'], 'summary': s['summary']}
+    queue = [{'kind': 'news', 'text': fit(news_label(s)), 'tags': news_tags(s), 'url': s['link'],
+              'keys': s['keys'], 'outlet': s['outlet'], 'title': s['title'], 'summary': s['summary']}
              for s in stories if not any(k in state['posted'] for k in s['keys'])
              and (s['scope'] == 'brockley' or borough_yes(verdicts, s))]
-    queue += [{'kind': 'opening', 'text': fit(opening_text(p)), 'url': opening_url(p['fhrsid']),
+    queue += [{'kind': 'opening', 'text': fit(opening_text(p)), 'tags': PREMISES_TAGS,
+               'url': opening_url(p['fhrsid']),
                'fhrsid': p['fhrsid'], 'premises': p} for p in state['fsa_pending']]
-    queue += [{'kind': 'rating', 'text': fit(rating_text(p)), 'url': opening_url(p['fhrsid']),
+    queue += [{'kind': 'rating', 'text': fit(rating_text(p)), 'tags': PREMISES_TAGS,
+               'url': opening_url(p['fhrsid']),
                'fhrsid': p['fhrsid'], 'premises': p} for p in state.get('fsa_rating_pending', [])]
     return queue, state
 
@@ -805,7 +844,20 @@ def send(client, item):
                 print(f'  thumbnail upload failed: {exc}')
     embed = models.AppBskyEmbedExternal.Main(external=models.AppBskyEmbedExternal.External(
         uri=item['url'], title=title, description=description, thumb=thumb))
-    return client.send_post(text=item['text'], embed=embed, langs=['en'])
+    return client.send_post(text=post_text(item), embed=embed, langs=['en'])
+
+
+def post_text(item):
+    """The post's text with its hashtags as real tag facets: a '#word' sent
+    as plain text reaches no hashtag feed (everycarnegie, 29 August 2026;
+    see reference_bsky_discovery_hashtag_feeds)."""
+    from atproto import client_utils
+    tb = client_utils.TextBuilder()
+    tb.text(item['text'])
+    for i, tag in enumerate(item.get('tags', [])):
+        tb.text('\n' if i == 0 else ' ')
+        tb.tag('#' + tag, tag)
+    return tb
 
 
 def main():
@@ -844,7 +896,9 @@ def main():
     if args.dry_run:
         for item in queue:
             mark = 'POST' if item in queue_now else 'wait'
-            print(f'[{mark}] {item["text"]}\n        {item["url"]}')
+            tags = ' '.join('#' + g for g in item.get('tags', []))
+            print(f'[{mark}] {item["text"]}' + (f'\n        {tags}' if tags else '')
+                  + f'\n        {item["url"]}')
             if item['kind'] != 'news':      # the drawn card, to look at (data/ is gitignored)
                 png = card_image(item, '')
                 out = STATE_FILE.parent / 'dry-run' / f'{item["kind"]}-{item["fhrsid"]}.png'
