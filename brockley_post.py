@@ -50,6 +50,7 @@ Usage:
 """
 
 import argparse
+from collections import Counter
 import email.utils
 import html
 import json
@@ -889,6 +890,10 @@ def mark_posted(state, item, now):
         state.setdefault('floods', {})[item['area']] = item['level']
     elif item['kind'] == 'metwarning':
         state.setdefault('met_warnings', {})[item['id']] = item['colour']
+    elif item['kind'] == 'planning':
+        state['planning_for'] = item['for']
+        for k, ids in (('planning_new', item['new_ids']), ('planning_decided', item['decided_ids'])):
+            state[k] = sorted(set(state.get(k, [])) | set(ids))
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
         p = item['premises']
@@ -975,7 +980,7 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] in ('property', 'flood', 'metwarning'):
+    if item['kind'] in ('property', 'flood', 'metwarning', 'planning'):
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1031,7 +1036,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning'):
+    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1408,6 +1413,208 @@ def add_floods(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)                 # ahead of the news
 
 
+# -- planning applications ------------------------------------------------------------
+# His pick, 28 November 2026: a weekly digest of SE4 planning applications from
+# the London Planning Datahub (no key; licence not stated on its API), chosen
+# over a post per application (filtered or not), decisions only, and a drawn
+# card. About 5 new applications and 4 decisions a week in SE4 (13 weeks to 28
+# November 2026), mostly extensions and windows: one post is enough.
+# The Datahub's last_updated moves for every record on a bulk sync, so what is
+# new is tracked by id (planning_new, planning_decided), not by that date. The
+# first check records everything dated before the last seven days, so the first
+# digest covers one week. Postcode is null in the data: SE4 is matched in site_name.
+PLANNING_API = 'https://planningdata.london.gov.uk/api-guest/applications/_search'
+PLANNING_LINK = 'https://planning.lewisham.gov.uk/online-applications/'
+PLANNING_FROM_HOUR = 9           # Mondays, first run from 9:00 London
+PLANNING_WINDOW = '60d'          # how far back each query looks
+PLANNING_SEED_DAYS = 7
+PLANNING_FIELDS = ['id', 'site_name', 'description', 'decision', 'decision_date', 'valid_date',
+                   'url_planning_app', 'application_type_full']
+# Procedural types read badly from their descriptions ("details submitted
+# pursuant to Condition 4..."), so they are named by type instead.
+PLANNING_TYPE_WORDS = [
+    (r'discharge', 'details for planning conditions'),
+    (r'non-material amendment', 'minor change to an earlier permission'),
+    (r'variation of a condition|s73|minor material amendment', 'change to an earlier permission'),
+    (r'lawful development', 'certificate of lawful development'),
+    (r'tree works', 'tree works'),
+    (r'advertisement', 'advertisement consent'),
+    (r'prior approval', 'prior approval'),
+]
+
+
+def planning_query():
+    return {'size': 1000, '_source': PLANNING_FIELDS,
+            'query': {'bool': {'must': [{'match': {'lpa_name': 'Lewisham'}},
+                                        {'match_phrase': {'site_name': 'SE4'}}],
+                               'should': [{'range': {'valid_date': {'gte': f'now-{PLANNING_WINDOW}'}}},
+                                          {'range': {'decision_date': {'gte': f'now-{PLANNING_WINDOW}'}}}],
+                               'minimum_should_match': 1}}}
+
+
+def planning_fetch(query):
+    """POSTs an Elasticsearch query to the Datahub; the body, or None."""
+    cmd = ['curl', '-sL', '-f', '--max-time', '30', '-A', UA, '-X', 'POST',
+           '-H', 'Content-Type: application/json', '--data-binary', '@-', PLANNING_API]
+    try:
+        r = subprocess.run(cmd, input=json.dumps(query), capture_output=True, text=True, timeout=40)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+def planning_records(fetcher=planning_fetch):
+    """[{id, address, what, decision, valid, decided, url}], or None if unreadable."""
+    try:
+        hits = json.loads(fetcher(planning_query()))['hits']['hits']
+    except (TypeError, ValueError, KeyError):
+        return None
+    out = []
+    for h in hits:
+        r = h.get('_source', {})
+        if not r.get('id') or 'SE4' not in (r.get('site_name') or ''):
+            continue
+        address = short_address(r.get('site_name') or '')
+        out.append({'id': r['id'], 'address': address,
+                    'what': type_what(r.get('application_type_full') or '')
+                            or short_what(r.get('description') or '', address),
+                    'decision': (r.get('decision') or '').strip(),
+                    'valid': uk_date(r.get('valid_date')), 'decided': uk_date(r.get('decision_date')),
+                    'url': r.get('url_planning_app') or PLANNING_LINK})
+    return out
+
+
+def uk_date(s):
+    """'08/10/2026' -> date(2026, 10, 8), or None."""
+    try:
+        return datetime.strptime(s or '', '%d/%m/%Y').date()
+    except ValueError:
+        return None
+
+
+def short_address(site):
+    """'24A TRESSILLIAN ROAD, LONDON, SE4 1YB' -> '24A Tressillian Road'."""
+    head = re.split(r',\s*(?:LONDON\b|SE4\b)', site, maxsplit=1, flags=re.I)[0]
+    words = []
+    for w in head.strip(' ,').split():
+        words.append(w if re.match(r'^\d', w) else w.capitalize())
+    return ' '.join(words)
+
+
+def type_what(kind):
+    """A plain name for a procedural application type, or ''."""
+    for pattern, words in PLANNING_TYPE_WORDS:
+        if re.search(pattern, kind, re.I):
+            return words
+    return ''
+
+
+def short_what(desc, address, limit=50):
+    """The council's description cut to what is being done: 'Schedule 1
+    application for the construction of a single storey rear extension at 82
+    Merritt Road, SE4.' -> 'single storey rear extension'."""
+    d = ' '.join(desc.split())
+    if re.search(r'lawful development certificate|section (?:73|96a)|pursuant to condition|prior approval', d, re.I):
+        return type_what(d) or 'change to an earlier permission'
+    d = re.sub(r'^(?:Schedule\s+\d+\s+)?(?:(?:applicaiton|application)\s+)?(?=for|in respect of\b)', '', d,
+               flags=re.I) if re.match(r'(?:Schedule\s+\d+\s|applicaiton\s|application\s)', d, re.I) else d
+    d = re.sub(r'^(?:submitted\s+)?(?:for|in respect of)\s*(?=the\b|\s)', '', d, flags=re.I).strip()
+    d = re.sub(r'^(?:the\s+)?(?:(?:construction|installation|erection|provision)\s+(?:of\s+)?)?(?:an?\s+|the\s+)?',
+               '', d, flags=re.I)
+    num = re.search(r'(\d+)', address)
+    if num:
+        m = re.search(rf'\s(?:(?:at|of|to|on)\s+)(?:the\s+[\w ]{{0,30}}?\s+of\s+)?(?:Flat\s+\w+,?\s+)?'
+                      rf'{num.group(1)}[A-Za-z]?\b', d, re.I)
+        if m:
+            d = d[:m.start()]
+    d = re.split(r',\s+together with|;|\s+together with\s+|,\s+and\s+', d, maxsplit=1)[0].strip(' ,.')
+    if len(d) > limit and ', ' in d[:limit]:
+        d = d[:limit].rsplit(', ', 1)[0]
+    if len(d) > limit:
+        d = re.sub(r'(?:\s+(?:and|of|the|to|with|a|an|in|on|for))+$', '', d[:limit].rsplit(' ', 1)[0].rstrip(' ,')) + '…'
+    return d[:1].lower() + d[1:]
+
+
+def planning_week(london_date):
+    """The Monday a digest posts on, as its key, and the label: 'week to 29 November'."""
+    monday = london_date - timedelta(days=london_date.weekday())
+    sunday = monday - timedelta(days=1)
+    return monday.isoformat(), f'week to {sunday.day} {sunday:%B}'
+
+
+def planning_line(r, decided):
+    if decided:
+        mark = {'approved': '✅ Approved', 'refused': '❌ Refused'}.get(r['decision'].lower(),
+                                                                       f"📋 {r['decision'] or 'Decided'}")
+        return f"{mark}: {r['address']}, {r['what']}"
+    return f"🆕 {r['address']}: {r['what']}"
+
+
+def planning_item(now, state, fetcher=planning_fetch):
+    """The weekly digest due this week, {'empty': key} for a week with nothing,
+    or None if the Datahub could not be read. Seeds state on its first read."""
+    records = planning_records(fetcher)
+    if records is None:
+        return None
+    london = now.astimezone(LONDON).date()
+    key, label = planning_week(london)
+    if 'planning_new' not in state:
+        cut = london - timedelta(days=PLANNING_SEED_DAYS)
+        state['planning_new'] = sorted(r['id'] for r in records if r['valid'] and r['valid'] < cut)
+        state['planning_decided'] = sorted(r['id'] for r in records if r['decided'] and r['decided'] < cut)
+        print(f'planning: first check, recorded {len(state["planning_new"])} applications as seen')
+    ids = {r['id'] for r in records}
+    for k in ('planning_new', 'planning_decided'):          # out of the window: forget
+        state[k] = [i for i in state[k] if i in ids]
+    seen_new, seen_decided = set(state['planning_new']), set(state['planning_decided'])
+    decided = [r for r in records if r['decided'] and r['id'] not in seen_decided]
+    new = [r for r in records if r['valid'] and r['id'] not in seen_new and r['id'] not in {d['id'] for d in decided}]
+    decided.sort(key=lambda r: (r['decision'].lower() != 'refused', r['decided']))
+    new.sort(key=lambda r: r['valid'])
+    if not new and not decided:
+        return {'empty': key}
+    counts = Counter(r['decision'].lower() or 'decided' for r in decided)
+    split = ', '.join(f'{n} {k}' for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+    head = (f'🏗️ SE4 planning, {label}: {len(new)} new application{"s" if len(new) != 1 else ""}'
+            f', {len(decided)} decided' + (f' ({split})' if decided else '') + '.')
+    lines = [planning_line(r, True) for r in decided] + [planning_line(r, False) for r in new]
+    limit = POST_LIMIT - TAG_LIMIT
+    text, shown = head, 0
+    for i, line in enumerate(lines):
+        more = len(lines) - i - 1
+        tail = f'\n…and {more} more' if more else ''
+        if len(text + '\n\n' * (i == 0) + ('\n' if i else '') + line + tail) > limit:
+            break
+        text += ('\n\n' if i == 0 else '\n') + line
+        shown += 1
+    if shown < len(lines):
+        text += f'\n…and {len(lines) - shown} more'
+    rest = [re.sub(r'^(?:✅|❌|📋) ', '', line).replace('🆕 ', 'New: ') for line in lines[shown:]]   # for the card
+    return {'kind': 'planning', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS, 'url': PLANNING_LINK,
+            'new_ids': [r['id'] for r in new], 'decided_ids': [r['id'] for r in decided],
+            'card': (f'SE4 planning applications, {label}',
+                     ('The rest: ' + '; '.join(rest) + '. ' if rest else '')
+                     + 'Search and comment on Lewisham planning applications. From the London Planning Datahub.', '')}
+
+
+def add_planning(state, queue, now, held, item_for=planning_item):
+    """Puts this week's planning digest at the front of the queue on Mondays
+    from 9:00 London, once a week."""
+    london = now.astimezone(LONDON)
+    key = planning_week(london.date())[0]
+    if (london.weekday() != 0 or london.hour < PLANNING_FROM_HOUR or state.get('planning_for') == key
+            or f'planning:{key}' in held):
+        return
+    item = item_for(now, state)
+    if item is None:
+        print('planning applications unreadable')
+    elif 'empty' in item:
+        state['planning_for'] = item['empty']
+        print('planning: nothing new this week')
+    else:
+        queue.insert(0, item)
+
+
 # -- Met Office weather warnings ------------------------------------------------------
 # His pick, 28 November 2026: the Met Office's National Severe Weather Warnings,
 # from its RSS feed for London & South East England (no key). It is chosen over
@@ -1522,7 +1729,7 @@ def reject_item(state, item, now):
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning'):
+    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1632,6 +1839,7 @@ def main():
         add_reposts(state, queue, now, held)
         add_floods(state, queue, now, held)
         add_met_warnings(state, queue, now, held)
+        add_planning(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour

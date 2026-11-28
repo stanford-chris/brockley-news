@@ -13,6 +13,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | First hygiene rating | When it appears | A follow-up for a place announced while awaiting inspection |
 | Weather | Daily, first run from 7:00 London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
+| Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
@@ -47,6 +48,10 @@ New SE4 premises come from the FSA register (Lewisham is local authority 110). E
 ### Flood warnings
 
 From the Environment Agency's open flood-monitoring API, for five areas that touch Brockley (`FLOOD_AREAS`): the Ravensbourne at Lewisham (including Ladywell), the Ravensbourne alert area, the Ravensbourne at Deptford, and the two tidal Thames areas covering Deptford, New Cross Gate and Lewisham. A post goes out when a warning is raised or changes level, and when one the bot announced is lifted. It uses the Agency's own words and links the GOV.UK page for the area. Flood posts skip the first-week review and posting hours: a warning that waits for approval or for morning is late, and the text is the Agency's own. This uses Environment Agency flood and river level data from the real-time data API (Beta), under the Open Government Licence v3.0.
+
+### Planning digest
+
+From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open `api-guest` search, no key), Lewisham applications whose site address contains SE4 (the postcode field is empty in the data). Once a week it lists what was submitted or decided since the last digest: refusals first, then approvals, then new applications, as many as fit, then "…and N more", with the rest in the link card's description. Descriptions are cut mechanically to what is being done ("single storey rear extension"), and procedural applications (conditions, amendments, certificates) are named by type. What is new is tracked by application id, because the Datahub's `last_updated` changes for every record on a bulk sync. The first check records everything submitted or decided before the last seven days, so the first digest covers one week. The Datahub's API states no licence.
 
 ### Weather warnings
 

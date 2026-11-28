@@ -740,7 +740,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +862,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1258,6 +1258,96 @@ class TestMetWarnings(unittest.TestCase):
         state = {'posted': {}}
         bp.reject_item(state, it, NOW)
         self.assertEqual(state['met_warnings'], {'aaaa-1': 'Yellow'})
+
+
+def planning_hit(pid, site, desc, valid, decided=None, decision=None, kind='Householder planning permission'):
+    return {'_source': {'id': pid, 'site_name': site, 'description': desc, 'valid_date': valid,
+                        'decision_date': decided, 'decision': decision, 'application_type_full': kind,
+                        'url_planning_app': f'https://planning.lewisham.gov.uk/{pid}'}}
+
+
+class TestPlanning(unittest.TestCase):
+    MONDAY = datetime(2026, 11, 30, 9, 30, tzinfo=timezone.utc)
+
+    def feed(self, *hits):
+        import json
+        return lambda query: json.dumps({'hits': {'hits': list(hits)}})
+
+    OLD = planning_hit('L-1', '1 OLD ROAD, LONDON, SE4 1AA', 'Schedule 1 application for a rear extension at 1 Old Road, SE4.',
+                       '01/10/2026')
+    NEW = planning_hit('L-2', '82 MERRITT ROAD, LONDON, SE4 1DX', 'Schedule 1 application for construction of a single '
+                       'storey rear extension at 82 Merritt Road, SE4.', '25/11/2026')
+    REFUSED = planning_hit('L-3', '99 CROFTON PARK ROAD, LONDON, SE4 1AJ', 'Application for a Lawful Development Certificate',
+                           '07/08/2026', '26/11/2026', 'Refused', 'Lawful development: Proposed use')
+    ELSEWHERE = planning_hit('L-4', '5 SOME ROAD, LONDON, SE13 1AA', 'Rear extension at 5 Some Road', '26/11/2026')
+
+    def test_first_digest_covers_the_last_week(self):
+        state = {}
+        it = bp.planning_item(self.MONDAY, state, self.feed(self.OLD, self.NEW, self.REFUSED, self.ELSEWHERE))
+        self.assertEqual(it['text'], '🏗️ SE4 planning, week to 29 November: 1 new application, 1 decided (1 refused).\n\n'
+                                     '❌ Refused: 99 Crofton Park Road, certificate of lawful development\n'
+                                     '🆕 82 Merritt Road: single storey rear extension')
+        self.assertEqual((it['new_ids'], it['decided_ids'], it['for']), (['L-2'], ['L-3'], '2026-11-30'))
+        self.assertEqual(state['planning_new'], ['L-1', 'L-3'])   # seeded: submitted before the week
+
+    def test_posted_ids_are_not_repeated_and_empty_week_is_marked(self):
+        state = {}
+        feed = self.feed(self.OLD, self.NEW, self.REFUSED)
+        it = bp.planning_item(self.MONDAY, state, feed)
+        bp.mark_posted(state, it, self.MONDAY)
+        self.assertEqual(state['planning_for'], '2026-11-30')
+        q = []
+        bp.add_planning(state, q, self.MONDAY + timedelta(days=7), set(), item_for=lambda n, s: bp.planning_item(n, s, feed))
+        self.assertEqual((q, state['planning_for']), ([], '2026-12-07'))
+
+    def test_decision_moves_a_seen_application(self):
+        state = {'planning_new': ['L-2'], 'planning_decided': []}
+        decided = planning_hit('L-2', '82 MERRITT ROAD, LONDON, SE4 1DX', 'rear extension at 82 Merritt Road',
+                               '25/11/2026', '27/11/2026', 'Approved')
+        it = bp.planning_item(self.MONDAY, state, self.feed(decided))
+        self.assertIn('0 new applications, 1 decided (1 approved)', it['text'])
+        self.assertIn('✅ Approved: 82 Merritt Road, rear extension', it['text'])
+
+    def test_long_week_says_how_many_more_and_card_carries_them(self):
+        hits = [planning_hit(f'L-{n}', f'{n} LONG STREET NAME ROAD, LONDON, SE4 1AA',
+                             f'Single storey rear extension with roof terrace at {n} Long Street Name Road', '25/11/2026')
+                for n in range(10, 20)]
+        it = bp.planning_item(self.MONDAY, {'planning_new': [], 'planning_decided': []}, self.feed(*hits))
+        self.assertLessEqual(len(it['text']), bp.POST_LIMIT - bp.TAG_LIMIT)
+        shown = it['text'].count('🆕')
+        self.assertTrue(it['text'].endswith(f'…and {10 - shown} more'))
+        self.assertTrue(it['card'][1].startswith('The rest: New: '))
+        self.assertEqual(it['card'][1].count('New: '), 10 - shown)
+
+    def test_only_mondays_from_nine(self):
+        called = []
+        for when in (self.MONDAY - timedelta(days=1), self.MONDAY.replace(hour=7)):   # Sunday; Monday 7:30 London
+            bp.add_planning({}, [], when, set(), item_for=lambda n, s: called.append(n))
+        self.assertEqual(called, [])
+
+    def test_unreadable_changes_nothing(self):
+        state = {}
+        bp.add_planning(state, [], self.MONDAY, set(), item_for=lambda n, s: bp.planning_item(n, s, lambda q: None))
+        self.assertEqual(state, {})
+
+    def test_short_what(self):
+        cases = [('Schedule 1 application forthe raising of the roof at 59 Chalsey Road', '59 Chalsey Road',
+                  'raising of the roof'),
+                 ('Schedule 1 application for construction a single-storey rear extension at 55 Gordonbrock Road, SE4.',
+                  '55 Gordonbrock Road', 'single-storey rear extension'),
+                 ('Schedule 1 application for the construction of an outbuilding to the rear of the garden of Flat A, '
+                  '24 Tressillian Road, SE4.', '24A Tressillian Road', 'outbuilding'),
+                 ('Schedule 2 application for discharge of details submitted pursuant to condition 3', '164A Lewisham Way',
+                  'details for planning conditions')]
+        for desc, address, want in cases:
+            self.assertEqual(bp.short_what(desc, address), want)
+        self.assertEqual(bp.short_address('RETAIL UNIT, 16 COULGATE STREET, LONDON, SE4 '), 'Retail Unit, 16 Coulgate Street')
+
+    def test_card_review_id(self):
+        it = bp.planning_item(self.MONDAY, {}, self.feed(self.NEW))
+        self.assertEqual(rv.item_id(it), 'planning:2026-11-30')
+        self.assertIsNone(bp.card_image(it, ''))
+        self.assertEqual(bp.card_fields(it)[0], 'SE4 planning applications, week to 29 November')
 
 
 class TestDryRun(unittest.TestCase):
