@@ -557,6 +557,7 @@ def add_lines(items, recent=(), writer=write_lines, fetcher=fetch):
         line, same = answers.get(i, (None, None))
         if line:
             it['text'] = fit(line)
+            it['ai'] = True
         else:
             kept += 1
         if same:
@@ -632,7 +633,8 @@ def uk_date(iso):
 TOWN_CENTRE_RE = re.compile(r'\bLewisham(?:\s+(?:town centre|shopping centre|High Street|market|'
                             r'station|Clock Tower|Gateway))\b', re.I)
 PREMISES_TAGS = ['Brockley', 'Lewisham']
-TAG_LIMIT = 40                   # graphemes kept back from POST_LIMIT for the tag line
+TAG_LIMIT = 60                   # graphemes kept back from POST_LIMIT for the marker and tags
+AI_MARKER = 'A.I. summary ·'     # starts the tag line under a Claude-written line
 
 
 def story_place(story):
@@ -976,8 +978,15 @@ def post_text(item):
     from atproto import client_utils
     tb = client_utils.TextBuilder()
     tb.text(item['text'])
+    # A Claude-written line says so on the post itself, his call 28 November
+    # 2026: feed readers never see the bio. The label fallback and the food
+    # premises posts are not A.I.-written and carry no marker.
+    marker = AI_MARKER if item.get('ai') else ''
+    if marker or item.get('tags'):
+        tb.text('\n' + marker)
     for i, tag in enumerate(item.get('tags', [])):
-        tb.text('\n' if i == 0 else ' ')
+        if i or marker:
+            tb.text(' ')
         tb.tag('#' + tag, tag)
     return tb
 
@@ -1022,7 +1031,7 @@ def main():
             mark = 'POST' if item in queue_now else 'wait'
             if item.get('duplicate_of'):
                 mark = f'SKIP: same story as {item["duplicate_of"]}'
-            tags = ' '.join('#' + g for g in item.get('tags', []))
+            tags = ' '.join([AI_MARKER] * bool(item.get('ai')) + ['#' + g for g in item.get('tags', [])])
             print(f'[{mark}] {item["text"]}' + (f'\n        {tags}' if tags else '')
                   + f'\n        {item["url"]}')
             if item['kind'] != 'news':      # the drawn card, to look at (data/ is gitignored)

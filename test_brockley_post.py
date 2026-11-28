@@ -254,6 +254,27 @@ class TestLabelAndTags(unittest.TestCase):
         self.assertEqual([q['tags'] for q in queue],
                          [['Ladywell', 'Lewisham'], ['Brockley', 'Lewisham']])
 
+    def test_ai_line_carries_marker_and_tags_stay_facets(self):
+        item = {'text': 'A plain sentence about Ladywell.', 'tags': ['Ladywell', 'Lewisham'], 'ai': True}
+        tb = bp.post_text(item)
+        self.assertEqual(tb.build_text(),
+                         'A plain sentence about Ladywell.\nA.I. summary · #Ladywell #Lewisham')
+        raw = tb.build_text().encode()
+        self.assertEqual([raw[f.index.byte_start:f.index.byte_end].decode() for f in tb.build_facets()],
+                         ['#Ladywell', '#Lewisham'])
+
+    def test_marker_only_where_claude_wrote_the_line(self):
+        items = [news_item('A'), news_item('B'), {'kind': 'opening', 'text': 'New in SE4: X.', 'tags': ['Brockley']}]
+        bp.add_lines(items, writer=lambda news, recent: {0: ('A line about A that is long enough.', None)})
+        texts = [bp.post_text(i).build_text() for i in items]
+        self.assertIn('A.I. summary', texts[0])
+        self.assertNotIn('A.I. summary', texts[1])          # kept its label
+        self.assertNotIn('A.I. summary', texts[2])          # premises post
+
+    def test_longest_post_fits(self):
+        item = {'text': bp.fit('x' * 400), 'tags': ['TelegraphHill', 'Lewisham'], 'ai': True}
+        self.assertLessEqual(len(bp.post_text(item).build_text()), bp.POST_LIMIT)
+
     def test_tags_are_facets_not_plain_text(self):
         item = {'text': 'Ladywell · Ladywell Live', 'tags': ['Ladywell', 'Lewisham']}
         tb = bp.post_text(item)
