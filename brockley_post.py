@@ -461,17 +461,22 @@ def judge_borough(state, stories, now, asker=ask_claude):
 # text, $0.05 for the batch. Only the posts going out this run are written,
 # in one call. If the call fails or a line breaks the rules below, the post
 # goes out with its label ("Ladywell · Ladywell Live") instead of waiting.
+# Prompt tweak, his ask 28 November 2026: lines kept repeating the card's own
+# description. Lines mostly (60%+ of words) in the card, on the same 17 stories:
+# 6, 8 and 8 before; 5 and 5 after. The tweak alone scored 2, 4 and 5 but
+# borrowed "Saturday" from another outlet's story about the same market, so
+# each line is now held to its own story's text.
 LINE_MODEL = 'sonnet'
 LINE_MAX = 200                   # characters; the prompt asks for 180
 LINE_SYSTEM = """You write the text line for posts on Brockley Beat, a Bluesky account that shares local news for Brockley, a neighbourhood in the London Borough of Lewisham. Each post links to a news story; the link card below your line already shows the story's headline and the outlet's summary. Your line must tell the reader something useful in plain words, not repeat the headline.
 
 Rules:
 - One sentence, at most 180 characters.
-- Use only facts stated in the headline, card description or feed summary you are given. Never add a fact, number, cause, consequence, name or date that is not there. If the text does not say why something happened, do not say why.
+- Use only facts stated in that story's own headline, card description or feed summary, never facts from another story in the list, even one about the same event. Never add a fact, number, cause, consequence, name or date that is not there. If the text does not say why something happened, do not say why.
 - No opinion, no judgment words (such as "welcome", "worrying", "finally", "controversial"), no exclamation marks, no questions, no hashtags, no emoji.
 - Do not say "this story", "read more", "according to" or name the outlet.
 - Report claims as claims: if the source says someone "says" or "urges" something, keep that attribution.
-- Prefer a concrete detail the headline leaves out (a number, a place, a date, who is involved). If the given text adds nothing beyond the headline, restate the key fact more plainly in different words.
+- The reader already sees the headline and the card description. Lead with a concrete detail that is in neither of them but is in the feed summary (a number, a place, a date, who is involved). If the feed summary adds nothing beyond them, write the most useful short sentence you can from the facts given, worded differently from both. Never copy a run of more than four words from the card description.
 - Style: no em dashes (use a colon), no Oxford comma, dates as "24 November", "percent" as one word, curly quotes.
 
 Second task: the account has already posted the stories between <posted> tags (P1, P2 and so on). For each new story, decide whether it reports the same specific event or news as a posted story or as an earlier new story in the list: the same market on the same date, the same council decision, the same incident. Sharing a topic is not enough: two different stories about council housing are not the same. If it is the same, set "same_as" to that story's label ("P3" or "N1"); otherwise null. Still write its line.
