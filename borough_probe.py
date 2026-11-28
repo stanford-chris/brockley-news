@@ -31,6 +31,13 @@ CASES = [   # (headline, summary, must be)
      'The Lewisham pub beat 40 rivals in the annual awards.', False),
     ('Forest Hill pupils raise £2,000 for charity',
      'Children at a Lewisham primary school ran a sponsored walk.', False),
+    # Added with BOROUGH_VERSION 2, 28 November 2026: a site decision elsewhere
+    # is a no, a borough-wide housing decision a yes, so the firmer wording
+    # cannot quietly turn every council housing story into a no.
+    ('Plans approved for 200 homes on former Sydenham gasworks',
+     'Lewisham planning committee backed the scheme on Tuesday.', False),
+    ('Lewisham Council to build 1,000 new council homes by 2030',
+     'The cabinet agreed the borough-wide programme on Wednesday.', True),
 ]
 
 
