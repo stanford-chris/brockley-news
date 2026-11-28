@@ -610,6 +610,96 @@ class TestCard(unittest.TestCase):
         self.assertEqual(len(bp.fit('x' * 400)), bp.POST_LIMIT - bp.TAG_LIMIT)
 
 
+def news_item(title='Brockley thing', url='https://l.co.uk/a'):
+    return {'kind': 'news', 'title': title, 'summary': 'What happened.', 'outlet': 'Ladywell Live',
+            'url': url, 'text': 'Brockley · Ladywell Live', 'keys': [bp.title_key(title)],
+            'card': (title, 'Card text.', '')}
+
+
+def line_reply(rows, cost=0.02):
+    import json
+    return claude_reply(json.dumps(rows), cost)
+
+
+class TestPostLines(unittest.TestCase):
+    def test_lines_and_same_as_parsed(self):
+        items = [news_item('A'), news_item('B'), news_item('C')]
+        rows = [{'n': 1, 'line': 'Something concrete happened on Brockley Road.', 'same_as': None},
+                {'n': 2, 'line': 'Another concrete thing happened in Ladywell.', 'same_as': 'P1'},
+                {'n': 3, 'line': "The same market as before, it's on 5 December.", 'same_as': 'N1'}]
+        got = bp.write_lines(items, [{'title': 'Old', 'summary': ''}], runner=line_reply(rows))
+        self.assertEqual(got[0], ('Something concrete happened on Brockley Road.', None))
+        self.assertEqual(got[1][1], 'P1')
+        self.assertEqual(got[2], ('The same market as before, it’s on 5 December.', 'N1'))
+
+    def test_same_as_must_name_something_real(self):
+        items = [news_item('A'), news_item('B')]
+        rows = [{'n': 1, 'line': 'A plain enough sentence here.', 'same_as': 'N2'},     # not earlier
+                {'n': 2, 'line': 'A plain enough sentence here.', 'same_as': 'P4'}]     # no P4
+        got = bp.write_lines(items, [{'title': 'Old', 'summary': ''}], runner=line_reply(rows))
+        self.assertEqual([got[0][1], got[1][1]], [None, None])
+
+    def test_bad_lines_dropped(self):
+        items = [news_item(str(i)) for i in range(4)]
+        rows = [{'n': 1, 'line': 'short'}, {'n': 2, 'line': 'x' * 250},
+                {'n': 3, 'line': 'Has a #hashtag in a sentence here'}, {'n': 4, 'line': 'Two lines\nof text here, too long'}]
+        got = bp.write_lines(items, runner=line_reply(rows))
+        self.assertEqual([v[0] for v in got.values()], [None] * 4)
+
+    def test_call_is_confined_and_posted_stories_sent(self):
+        seen = {}
+        def runner(cmd, **kw):
+            seen['cmd'], seen['kw'] = cmd, kw
+            return line_reply([])()
+        bp.write_lines([news_item('New one')], [{'title': 'Posted one', 'summary': 'S'}], runner=runner)
+        self.assertIn('--restricted', seen['cmd'])
+        self.assertEqual(seen['cmd'][seen['cmd'].index('--tools') + 1], '')
+        self.assertIs(seen['kw']['stdin'], bp.subprocess.DEVNULL)
+        self.assertIn('P1. Posted one: S', seen['cmd'][-1])
+        self.assertIn('N1. Headline: New one', seen['cmd'][-1])
+
+    def test_failed_call_keeps_labels(self):
+        items = [news_item()]
+        bp.add_lines(items, writer=lambda news, recent: {})
+        self.assertEqual(items[0]['text'], 'Brockley · Ladywell Live')
+        self.assertNotIn('duplicate_of', items[0])
+        self.assertEqual(bp.write_lines(items, runner=lambda *a, **k: mock.Mock(stdout='not json')), {})
+
+    def test_add_lines_sets_text_and_duplicates_only_for_news(self):
+        items = [news_item('A'), news_item('B'), {'kind': 'opening', 'text': 'New in SE4: X.'}]
+        bp.add_lines(items, writer=lambda news, recent: {0: ('A line about A that is long enough.', None),
+                                                         1: (None, 'N1')})
+        self.assertEqual(items[0]['text'], 'A line about A that is long enough.')
+        self.assertEqual((items[1]['text'], items[1]['duplicate_of']), ('Brockley · Ladywell Live', 'N1'))
+        self.assertEqual(items[2]['text'], 'New in SE4: X.')
+
+    def test_posted_news_remembered_then_pruned(self):
+        _, state = bp.plan(None, [], None, NOW)
+        item = dict(news_item(), summary='A long summary. ' * 40)
+        bp.mark_posted(state, item, NOW)
+        self.assertEqual(state['recent'][0]['title'], 'Brockley thing')
+        self.assertLessEqual(len(state['recent'][0]['summary']), 301)
+        _, state = bp.plan(state, [], None, NOW + timedelta(days=bp.KEEP_DAYS + 1))
+        self.assertEqual(state['recent'], [])
+
+    def test_duplicate_is_recorded_but_not_sent(self):
+        dup = dict(news_item('Same market'), duplicate_of='P1')
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': []}
+        with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
+             mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
+             mock.patch.object(bp, 'load_state', return_value=state), \
+             mock.patch.object(bp, 'judge_borough'), \
+             mock.patch.object(bp, 'plan', return_value=([dup], state)), \
+             mock.patch.object(bp, 'add_lines'), \
+             mock.patch.object(bp, 'save_state'), \
+             mock.patch.object(bp, 'login') as login, mock.patch.object(bp, 'send') as send, \
+             mock.patch.object(bp, 'POST_HOURS', range(0, 24)), mock.patch('sys.argv', ['x']):
+            self.assertEqual(bp.main(), 0)
+        send.assert_not_called()
+        login.assert_not_called()
+        self.assertIn(bp.title_key('Same market'), state['posted'])
+
+
 class TestDryRun(unittest.TestCase):
     def test_dry_run_writes_no_state(self):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
