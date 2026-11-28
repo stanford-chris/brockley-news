@@ -36,7 +36,17 @@ class TestNews(unittest.TestCase):
                                      ('Catford pub closes', 'https://lewishamletter.co.uk/b', NOW),
                                      ('Brockley pub reopens', 'https://lewishamletter.co.uk/c', NOW))})
         stories, _ = bp.collect_news(NOW, f)
-        self.assertEqual([s['title'] for s in stories], ['Brockley pub reopens'])
+        scopes = {s['title']: s['scope'] for s in stories}
+        self.assertEqual(scopes, {'Lewisham council budget agreed': 'borough',
+                                  'Catford pub closes': 'borough',
+                                  'Brockley pub reopens': 'brockley'})
+
+    def test_london_feed_story_needs_lewisham_to_be_a_candidate(self):
+        f = fetcher_for({STANDARD: rss(('Tube strike called', 'https://standard.co.uk/a', NOW),
+                                       ('Lewisham bin strike called', 'https://standard.co.uk/b', NOW))})
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual([(s['title'], s['scope']) for s in stories],
+                         [('Lewisham bin strike called', 'borough')])
 
     def test_place_in_summary_counts(self):
         f = fetcher_for({STANDARD: rss(('Thieves pinch car bonnet', 'https://standard.co.uk/a', NOW,
@@ -49,7 +59,7 @@ class TestNews(unittest.TestCase):
                                       'Plans dropped. The post Goldsmiths scraps Catford campus '
                                       'appeared first on Ladywell Live .'))})
         stories, _ = bp.collect_news(NOW, f)
-        self.assertEqual(stories, [])
+        self.assertEqual([s['scope'] for s in stories], ['borough'])
 
     def test_obituary_excluded(self):
         self.assertFalse(bp.is_local('M. Brockley obituary (2026)'))
@@ -78,10 +88,15 @@ class TestNews(unittest.TestCase):
                          'https://x.co.uk/a/?p=2')
 
 
+def make_story(title, link='https://lewishamletter.co.uk/x', scope='brockley', summary=''):
+    return {'title': title, 'link': link, 'published': NOW, 'outlet': 'The Lewisham Letter',
+            'summary': summary, 'scope': scope,
+            'keys': sorted({bp.title_key(title), bp.link_key(link)})}
+
+
 class TestPlan(unittest.TestCase):
-    def story(self, title, link='https://lewishamletter.co.uk/x'):
-        return {'title': title, 'link': link, 'published': NOW, 'outlet': 'The Lewisham Letter',
-                'keys': sorted({bp.title_key(title), bp.link_key(link)})}
+    def story(self, title, link='https://lewishamletter.co.uk/x', scope='brockley'):
+        return make_story(title, link, scope)
 
     def test_first_run_posts_nothing_and_records_all(self):
         queue, state = bp.plan(None, [self.story('A Lewisham story')], {1: premise(1)}, NOW)
@@ -132,6 +147,98 @@ class TestPlan(unittest.TestCase):
         _, state = bp.plan(None, [self.story('Old Lewisham')], None, NOW - timedelta(days=bp.KEEP_DAYS + 1))
         _, state = bp.plan(state, [], None, NOW)
         self.assertEqual(state['posted'], {})
+
+
+def claude_reply(result, cost=0.01, is_error=False):
+    import json
+    out = json.dumps({'result': result, 'total_cost_usd': cost, 'is_error': is_error})
+    return lambda *a, **k: mock.Mock(stdout=out)
+
+
+class TestBoroughCheck(unittest.TestCase):
+    def setUp(self):
+        self.a = make_story('Council tax to rise in Lewisham', 'https://l.co.uk/a', 'borough')
+        self.b = make_story('Catford man jailed', 'https://l.co.uk/b', 'borough')
+
+    def test_reply_parsed(self):
+        r = claude_reply('Here: [{"n": 1, "affects_brockley": true, "why": "tax"},'
+                         ' {"n": 2, "affects_brockley": false, "why": "crime"}]')
+        ans = bp.ask_claude([self.a, self.b], runner=r)
+        self.assertEqual(ans, {bp.title_key(self.a['title']): (True, 'tax'),
+                               bp.title_key(self.b['title']): (False, 'crime')})
+
+    def test_call_is_confined(self):
+        calls = []
+        def runner(cmd, **kw):
+            calls.append((cmd, kw))
+            return mock.Mock(stdout='{"result": "[]"}')
+        bp.ask_claude([self.a], runner=runner)
+        cmd, kw = calls[0]
+        self.assertIn('--restricted', cmd)
+        self.assertEqual(cmd[cmd.index('--tools') + 1], '')
+        self.assertEqual(kw['stdin'], bp.subprocess.DEVNULL)
+
+    def test_failures_are_none_never_yes(self):
+        for r in (claude_reply('no json here'), claude_reply('[]', is_error=True),
+                  lambda *a, **k: mock.Mock(stdout='not json'),
+                  mock.Mock(side_effect=bp.subprocess.TimeoutExpired('claude', 300))):
+            self.assertIsNone(bp.ask_claude([self.a], runner=r))
+
+    def test_bad_entries_ignored(self):
+        r = claude_reply('[{"n": 9, "affects_brockley": true}, {"n": 1, "affects_brockley": "yes"},'
+                         ' {"n": 2, "affects_brockley": false}]')
+        self.assertEqual(list(bp.ask_claude([self.a, self.b], runner=r).values()), [(False, '')])
+
+    def state(self):
+        _, st = bp.plan(None, [], None, NOW - timedelta(hours=1))
+        return st
+
+    def test_only_yes_answers_are_queued(self):
+        st = self.state()
+        asker = lambda todo: {bp.title_key(self.a['title']): (True, 'tax'),
+                              bp.title_key(self.b['title']): (False, 'crime')}
+        self.assertEqual(bp.judge_borough(st, [self.a, self.b], NOW, asker), 2)
+        queue, _ = bp.plan(st, [self.a, self.b], None, NOW)
+        self.assertEqual([q['title'] for q in queue], [self.a['title']])
+
+    def test_failed_call_queues_nothing_and_retries(self):
+        st = self.state()
+        bp.judge_borough(st, [self.a], NOW, lambda todo: None)
+        queue, st = bp.plan(st, [self.a], None, NOW)
+        self.assertEqual(queue, [])
+        asked = []
+        bp.judge_borough(st, [self.a], NOW, lambda todo: asked.append(todo) or {})
+        self.assertEqual(len(asked), 1)
+
+    def test_each_story_judged_once(self):
+        st = self.state()
+        asked = []
+        asker = lambda todo: asked.append(len(todo)) or {bp.title_key(t['title']): (False, '') for t in todo}
+        bp.judge_borough(st, [self.a, self.b], NOW, asker)
+        bp.judge_borough(st, [self.a, self.b], NOW, asker)
+        self.assertEqual(asked, [2])
+
+    def test_new_prompt_version_rejudges(self):
+        st = self.state()
+        bp.judge_borough(st, [self.a], NOW, lambda todo: {bp.title_key(self.a['title']): (True, '')})
+        with mock.patch.object(bp, 'BOROUGH_VERSION', bp.BOROUGH_VERSION + 1):
+            queue, _ = bp.plan(st, [self.a], None, NOW)
+            self.assertEqual(queue, [])          # old answer not trusted
+            asked = []
+            bp.judge_borough(st, [self.a], NOW, lambda todo: asked.append(1) or {})
+            self.assertEqual(asked, [1])
+
+    def test_brockley_stories_never_sent_to_claude(self):
+        st = self.state()
+        asked = []
+        bp.judge_borough(st, [make_story('Brockley pub reopens')], NOW, lambda t: asked.append(t) or {})
+        self.assertEqual(asked, [])
+
+    def test_seeding_run_marks_borough_stories_posted(self):
+        _, st = bp.plan(None, [self.a], None, NOW)
+        asked = []
+        bp.judge_borough(st, [self.a], NOW, lambda t: asked.append(t) or {})
+        self.assertEqual(asked, [])
 
 
 class TestPremises(unittest.TestCase):
