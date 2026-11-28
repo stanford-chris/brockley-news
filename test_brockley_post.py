@@ -275,6 +275,23 @@ class TestLabelAndTags(unittest.TestCase):
         item = {'text': bp.fit('x' * 400), 'tags': ['TelegraphHill', 'Lewisham'], 'ai': True}
         self.assertLessEqual(len(bp.post_text(item).build_text()), bp.POST_LIMIT)
 
+    def test_outlet_with_an_account_is_mentioned(self):
+        item = {'kind': 'news', 'text': 'A sentence about the Greenwich Wire story here.',
+                'tags': ['Lewisham'], 'ai': True, 'outlet': 'Greenwich Wire'}
+        tb = bp.post_text(item)
+        self.assertEqual(tb.build_text(), 'A sentence about the Greenwich Wire story here.\n'
+                                          'via @greenwichwire.bsky.social\nA.I. summary · #Lewisham')
+        raw = tb.build_text().encode()
+        mention = [f for f in tb.build_facets() if hasattr(f.features[0], 'did')]
+        self.assertEqual([(raw[f.index.byte_start:f.index.byte_end].decode(), f.features[0].did) for f in mention],
+                         [('@greenwichwire.bsky.social', 'did:plc:2nang2sb5dfcxauzol2znz3l')])
+        self.assertNotIn('via @', bp.post_text(dict(item, outlet='Ladywell Live')).build_text())
+
+    def test_longest_tagged_post_fits(self):
+        item = {'kind': 'news', 'text': 'x' * bp.LINE_MAX, 'tags': ['TelegraphHill', 'Lewisham'],
+                'ai': True, 'outlet': 'Greenwich Wire'}
+        self.assertLessEqual(len(bp.post_text(item).build_text()), bp.POST_LIMIT)
+
     def test_tags_are_facets_not_plain_text(self):
         item = {'text': 'Ladywell · Ladywell Live', 'tags': ['Ladywell', 'Lewisham']}
         tb = bp.post_text(item)

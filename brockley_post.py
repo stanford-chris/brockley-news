@@ -597,6 +597,23 @@ def add_lines(items, recent=(), writer=write_lines, fetcher=fetch):
         print(f'post lines: {kept} kept their label')
 
 
+# -- tagging the outlet ------------------------------------------------------------
+# His call, 28 November 2026: when an outlet the bot links to has a Bluesky
+# account, its posts name it. Only accounts confirmed as the outlet's own go
+# here, since tagging an impostor is worse than tagging nobody: a handle on
+# the outlet's own domain, or a profile its homepage links to. Checked that
+# day: Salamander News (handle salamandernews.org) and Greenwich Wire
+# (greenwichwire.co.uk links greenwichwire.bsky.social). Not added: The
+# Standard (thelondonstandard.bsky.social says "Official account" but its
+# site does not link it and it last posted in December 2025) and an unnamed
+# eastlondonlines.bsky.social with one post. brockley_watch.py looks monthly
+# for the rest and reports candidates; it adds nothing by itself.
+OUTLET_ACCOUNTS = {
+    'Salamander News': ('salamandernews.org', 'did:plc:oi5t7jxwf7hytulah4mvckva'),
+    'Greenwich Wire': ('greenwichwire.bsky.social', 'did:plc:2nang2sb5dfcxauzol2znz3l'),
+}
+
+
 # -- composing ----------------------------------------------------------------
 
 # Food premises posts, his pick 28 November 2026: shorter text ("New in SE4:
@@ -1073,6 +1090,10 @@ def post_text(item):
         outlet, link = item['coverage']
         tb.text('\nCovered by ')
         tb.link(outlet, link)
+    account = OUTLET_ACCOUNTS.get(item.get('outlet')) if item.get('kind') == 'news' else None
+    if account:
+        tb.text('\nvia ')
+        tb.mention('@' + account[0], account[1])
     # A Claude-written line says so on the post itself, his call 28 November
     # 2026: feed readers never see the bio. The label fallback and the food
     # premises posts are not A.I.-written and carry no marker.
