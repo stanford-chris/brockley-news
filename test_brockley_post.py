@@ -723,7 +723,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -845,7 +845,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -918,6 +918,102 @@ class TestReview(unittest.TestCase):
     def test_review_ends_on_5_december_london(self):
         self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
         self.assertFalse(rv.in_review(datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)))
+
+
+class TestScheduled(unittest.TestCase):
+    WEATHER = {'daily': {'time': ['2026-11-30'], 'weather_code': [63], 'temperature_2m_max': [10.6],
+                         'temperature_2m_min': [5.1], 'precipitation_probability_max': [100],
+                         'sunrise': ['2026-11-30T07:41'], 'sunset': ['2026-11-30T15:56'],
+                         'wind_speed_10m_max': [14.3]}}
+
+    def test_weather_item(self):
+        import json
+        it = bp.weather_item(NOW, lambda url: json.dumps(self.WEATHER))
+        self.assertEqual(it['text'], 'Brockley today, Monday 30 November: rain, high of 11°C, low of 5°C, '
+                                     '100 percent chance of rain. Sunrise 7:41 a.m., sunset 3:56 p.m.')
+        self.assertEqual((it['for'], it['tags'], it['draw']['hi']), ('2026-11-30', ['Brockley', 'Lewisham'], 11))
+        self.assertIsNone(bp.weather_item(NOW, lambda url: None))
+        self.assertIsNone(bp.weather_item(NOW, lambda url: '{"daily": {}}'))
+
+    def test_clock(self):
+        self.assertEqual([bp.clock(f'2026-11-30T{t}') for t in ('00:05', '07:41', '12:00', '15:56')],
+                         ['12:05 a.m.', '7:41 a.m.', '12:00 p.m.', '3:56 p.m.'])
+
+    def test_property_period(self):
+        from datetime import date
+        self.assertEqual(bp.property_period(date(2026, 12, 1)),
+                         ('2026-08', 'June to August 2026', ('2026-06-01', '2026-09-01'),
+                          ('2025-06-01', '2025-09-01')))
+        self.assertEqual(bp.property_period(date(2027, 2, 1))[:2], ('2026-10', 'August to October 2026'))
+        self.assertEqual(bp.property_period(date(2027, 4, 1))[:3],
+                         ('2026-12', 'October to December 2026', ('2026-10-01', '2027-01-01')))
+        self.assertEqual(bp.property_period(date(2027, 5, 1))[1], 'November 2026 to January 2027')
+
+    def test_property_item(self):
+        now_sales = [(400000, 'flat-maisonette'), (500000, 'flat-maisonette'), (800000, 'terraced'),
+                     (9000000, 'otherPropertyType')]
+        then_sales = [(450000, 'flat-maisonette'), (700000, 'semi-detached')]
+        it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                              lambda s, e: now_sales if s.startswith('2026') else then_sales)
+        self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026: 3 sales at a median price of '
+                                     '£500,000, against 2 sales at £575,000 in the same months of 2025.')
+        self.assertEqual((it['for'], it['draw']['flats'], it['draw']['houses']),
+                         ('2026-08', (2, 450000), (1, 800000)))
+        self.assertIn('Open Government Licence', it['card'][1])
+        self.assertIsNone(bp.property_item(NOW, lambda s, e: None))
+        self.assertIsNone(bp.property_item(NOW, lambda s, e: []))
+
+    def test_se4_sales_keeps_standard_se4_sales_only(self):
+        import json
+        def row(pc, p, t, cat):
+            return {'pc': {'value': pc}, 'p': {'value': str(p)},
+                    'type': {'value': 'http://landregistry.data.gov.uk/def/common/' + t},
+                    'cat': {'value': 'http://landregistry.data.gov.uk/def/ppi/' + cat}}
+        out = json.dumps({'results': {'bindings': [
+            row('SE4 1AA', 500000, 'terraced', 'standardPricePaidTransaction'),
+            row('SE4 1AB', 900000, 'terraced', 'additionalPricePaidTransaction'),
+            row('SE13 5AA', 400000, 'flat-maisonette', 'standardPricePaidTransaction')]}})
+        got = bp.se4_sales('2026-06-01', '2026-09-01', runner=lambda *a, **k: mock.Mock(stdout=out))
+        self.assertEqual(got, [(500000, 'terraced')])
+        self.assertIsNone(bp.se4_sales('a', 'b', runner=lambda *a, **k: mock.Mock(stdout='')))
+
+    def schedule(self, state, when, held=()):
+        queue = []
+        bp.add_scheduled(state, queue, when, set(held),
+                         weather=lambda now: {'kind': 'weather', 'for': now.astimezone(bp.LONDON).date().isoformat()},
+                         homes=lambda now: {'kind': 'property', 'for': 'K'})
+        return [i['kind'] for i in queue]
+
+    def test_due_times(self):
+        early = datetime(2026, 12, 1, 6, 30, tzinfo=timezone.utc)
+        eight = datetime(2026, 12, 1, 8, 7, tzinfo=timezone.utc)
+        ten = datetime(2026, 12, 1, 10, 7, tzinfo=timezone.utc)
+        self.assertEqual(self.schedule({}, early), [])
+        self.assertEqual(self.schedule({}, eight), ['weather'])
+        self.assertEqual(self.schedule({}, ten), ['property', 'weather'])
+        self.assertEqual(self.schedule({'weather_for': '2026-12-01', 'property_for': '2026-08'}, ten), [])
+        self.assertEqual(self.schedule({}, ten, held={'weather:2026-12-01', 'property:2026-08'}), [])
+
+    def test_posting_records_them(self):
+        state = {'posted': {}}
+        bp.mark_posted(state, {'kind': 'weather', 'for': '2026-12-01'}, NOW)
+        bp.reject_item(state, {'kind': 'property', 'for': '2026-08'}, NOW)
+        self.assertEqual((state['weather_for'], state['property_for']), ('2026-12-01', '2026-08'))
+
+    def test_review_ids_and_card(self):
+        it = {'kind': 'weather', 'for': '2026-12-01', 'card': ('T', 'D', ''), 'draw': {'mode': 'weather'}}
+        self.assertEqual(rv.item_id(it), 'weather:2026-12-01')
+        self.assertEqual(bp.card_fields(it), ('T', 'D', ''))
+        self.assertEqual(bp.card_image(it, '', renderer=lambda info: info['mode'].encode()), b'weather')
+
+    def test_stale_approved_weather_not_posted(self):
+        noon = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        old = {'kind': 'weather', 'for': '2026-11-29', 'text': 'x', 'tags': [], 'url': 'u', 'card': ('t', 'd', '')}
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [old], 'last_mail': None}}
+        send, _ = TestReview.run_main(self, state, [], noon)
+        send.assert_not_called()
+        self.assertEqual((state['review']['approved'], state['weather_for']), ([], '2026-11-29'))
 
 
 class TestDryRun(unittest.TestCase):

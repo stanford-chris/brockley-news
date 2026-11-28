@@ -662,7 +662,7 @@ def find_coverage(p, items):
 
 def add_coverage(items, fetcher=fetch):
     """Sets 'coverage' on food premises items a feed story covers."""
-    premises = [it for it in items if it['kind'] != 'news']
+    premises = [it for it in items if it['kind'] in ('opening', 'rating')]
     if not premises:
         return
     stories = feed_items(fetcher)
@@ -864,6 +864,8 @@ def mark_posted(state, item, now):
         # For the duplicate check: what each posted (or skipped) story said.
         state.setdefault('recent', []).append({'title': item['title'], 'at': now.isoformat(),
                                                'summary': summary_line(item.get('summary', ''), 300)})
+    elif item['kind'] in ('weather', 'property'):
+        state[item['kind'] + '_for'] = item['for']
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
         p = item['premises']
@@ -948,6 +950,8 @@ def card_fields(item, fetcher=fetch):
     own tags where it can be read; else the headline, the feed's summary
     (Eastlondonlines' pages carry no og tags, checked 28 November 2026),
     and last the outlet's name."""
+    if item['kind'] in ('weather', 'property'):
+        return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
     page = fetcher(item['url'])
@@ -1003,7 +1007,8 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
     import brockley_card
-    return (renderer or brockley_card.render)(card_info(item))
+    draw = item['draw'] if item['kind'] in ('weather', 'property') else card_info(item)
+    return (renderer or brockley_card.render)(draw)
 
 
 def shrink_image(data, runner=subprocess.run):
@@ -1071,12 +1076,179 @@ def post_text(item):
     return tb
 
 
+# -- the daily weather and monthly home sales cards ----------------------------
+# His call, 28 November 2026, after no sky webcam was found near Brockley (the
+# nearest TfL road cameras are 352x288 with a burned-in logo). Both are
+# templated text, not A.I., and carry their own drawn card.
+WEATHER_API = ('https://api.open-meteo.com/v1/forecast?latitude=51.462&longitude=-0.035'
+               '&daily=weather_code,temperature_2m_max,temperature_2m_min,'
+               'precipitation_probability_max,sunrise,sunset,wind_speed_10m_max'
+               '&timezone=Europe%2FLondon&forecast_days=1&wind_speed_unit=mph')
+# The Met Office's page for that point (geohash gcpuz0qeb) is titled "Lewisham
+# (Greater London) weather" (checked 28 November 2026).
+WEATHER_LINK = 'https://www.metoffice.gov.uk/weather/forecast/gcpuz0qeb'
+WEATHER_FROM_HOUR = 7            # the 7:07 run posts it, London time
+WMO = {0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog',
+       48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle',
+       56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain',
+       65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow',
+       75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers', 81: 'Showers',
+       82: 'Heavy showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorms',
+       96: 'Thunderstorms with hail', 99: 'Thunderstorms with hail'}
+SCHEDULED_TAGS = ['Brockley', 'Lewisham']
+
+# Home sales: HM Land Registry price paid data, through its open query service
+# (one Lewisham month answers in about 3 seconds). A sale is recorded only
+# once registered: on 28 November 2026 October showed 70 Lewisham sales
+# against about 220 a normal month, and September 193. So the card reports
+# the three months ending PROPERTY_LAG months back (in December, June to
+# August), against the same months a year earlier. SE4 has only 20 to 35
+# sales a month, so a single month's median swings from £474,000 to
+# £725,000: three months is the smallest window worth a figure.
+LR_QUERY = 'https://landregistry.data.gov.uk/landregistry/query'
+PROPERTY_LINK = ('https://landregistry.data.gov.uk/app/ukhpi/browse?location='
+                 'http%3A%2F%2Flandregistry.data.gov.uk%2Fid%2Fregion%2Flewisham')
+PROPERTY_LAG = 4
+PROPERTY_FROM_HOUR = 9           # the first run from 9:00 London on the 1st
+HOUSE_TYPES = ('terraced', 'semi-detached', 'detached')
+
+
+def clock(iso):
+    """'2026-11-28T15:57' -> '3:57 p.m.'"""
+    h, m = int(iso[11:13]), iso[14:16]
+    return f'{(h - 1) % 12 + 1}:{m} {"a.m." if h < 12 else "p.m."}'
+
+
+def long_day(d):
+    return f'{d:%A} {d.day} {d:%B}'
+
+
+def weather_item(now, fetcher=fetch):
+    """Today's forecast for Brockley as a post, or None if unreadable."""
+    try:
+        daily = json.loads(fetcher(WEATHER_API))['daily']
+        day = datetime.strptime(daily['time'][0], '%Y-%m-%d')
+        info = {'mode': 'weather', 'day': long_day(day),
+                'cond': WMO.get(daily['weather_code'][0], 'Mixed weather'),
+                'hi': round(daily['temperature_2m_max'][0]), 'lo': round(daily['temperature_2m_min'][0]),
+                'rain': round(daily['precipitation_probability_max'][0] or 0),
+                'wind': round(daily['wind_speed_10m_max'][0]),
+                'sunrise': clock(daily['sunrise'][0]), 'sunset': clock(daily['sunset'][0])}
+    except (TypeError, ValueError, KeyError, IndexError):
+        return None
+    text = (f'Brockley today, {info["day"]}: {info["cond"].lower()}, high of {info["hi"]}°C, '
+            f'low of {info["lo"]}°C, {info["rain"]} percent chance of rain. '
+            f'Sunrise {info["sunrise"]}, sunset {info["sunset"]}')   # "p.m." ends the sentence
+    return {'kind': 'weather', 'for': daily['time'][0], 'text': fit(text), 'tags': SCHEDULED_TAGS,
+            'url': WEATHER_LINK, 'draw': info,
+            'card': (f'Brockley weather, {info["day"]}',
+                     'Forecast from Open-Meteo.com (CC BY 4.0). The link goes to the Met Office.', '')}
+
+
+def month_add(year, month, n):
+    k = year * 12 + month - 1 + n
+    return k // 12, k % 12 + 1
+
+
+def property_period(today):
+    """(key, label, (start, end), (start, end) a year earlier) for the card due
+    in today's month; dates are ISO, end exclusive."""
+    ey, em = month_add(today.year, today.month, -PROPERTY_LAG)      # last month covered
+    sy, sm = month_add(ey, em, -2)
+    ny, nm = month_add(ey, em, 1)
+    names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+             'September', 'October', 'November', 'December']
+    label = (f'{names[sm - 1]} to {names[em - 1]} {ey}' if sy == ey
+             else f'{names[sm - 1]} {sy} to {names[em - 1]} {ey}')
+    now_range = (f'{sy}-{sm:02d}-01', f'{ny}-{nm:02d}-01')
+    then_range = (f'{sy - 1}-{sm:02d}-01', f'{ny - 1}-{nm:02d}-01')
+    return f'{ey}-{em:02d}', label, now_range, then_range
+
+
+def se4_sales(start, end, runner=subprocess.run):
+    """[(price, type)] for standard-price sales in SE4 completed in [start,
+    end), or None if the query failed. Lewisham is asked for and SE4 kept
+    here: a filter on the postcode inside the query timed out."""
+    q = ('PREFIX lrppi: <http://landregistry.data.gov.uk/def/ppi/>\n'
+         'PREFIX lrcommon: <http://landregistry.data.gov.uk/def/common/>\n'
+         'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n'
+         'SELECT ?pc ?p ?type ?cat WHERE {\n'
+         '  ?a lrcommon:district "LEWISHAM" ; lrcommon:postcode ?pc .\n'
+         '  ?t lrppi:propertyAddress ?a ; lrppi:pricePaid ?p ; lrppi:transactionDate ?d ;\n'
+         '     lrppi:propertyType ?type ; lrppi:transactionCategory ?cat .\n'
+         f'  FILTER(?d >= "{start}"^^xsd:date && ?d < "{end}"^^xsd:date)\n}}')
+    try:
+        r = runner(['curl', '-s', '-f', '--max-time', '150', '-H', 'Accept: application/sparql-results+json',
+                    '--data-urlencode', 'query=' + q, LR_QUERY],
+                   capture_output=True, text=True, timeout=170)
+        rows = json.loads(r.stdout)['results']['bindings']
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None
+    return [(int(b['p']['value']), b['type']['value'].rsplit('/', 1)[-1]) for b in rows
+            if b['pc']['value'].startswith('SE4 ') and b['cat']['value'].endswith('standardPricePaidTransaction')]
+
+
+def summarise(sales):
+    """(count, median or None) over flats and houses only."""
+    import statistics
+    prices = [p for p, kind in sales if kind == 'flat-maisonette' or kind in HOUSE_TYPES]
+    return len(prices), (int(statistics.median(prices)) if prices else None)
+
+
+def property_item(now, sales_for=se4_sales):
+    """The monthly home sales card due this month, or None if the data
+    could not be read or is empty."""
+    key, label, (s, e), (s0, e0) = property_period(now.astimezone(LONDON).date())
+    sales, before = sales_for(s, e), sales_for(s0, e0)
+    if not sales or before is None:
+        return None
+    n, median = summarise(sales)
+    n0, median0 = summarise(before)
+    flats = summarise([x for x in sales if x[1] == 'flat-maisonette'])
+    houses = summarise([x for x in sales if x[1] in HOUSE_TYPES])
+    if not n:
+        return None
+    then = f', against {n0} sales at £{median0:,} in the same months of {int(s0[:4]) if s0[:4] == e0[:4] else int(e0[:4])}' \
+        if n0 else ''
+    text = f'Home sales in SE4, {label}: {n} sales at a median price of £{median:,}{then}.'
+    money = lambda v: f'£{v:,}' if v else 'no sales'
+    desc = (f'Flats: {flats[0]} at {money(flats[1])} median. Houses: {houses[0]} at {money(houses[1])}. '
+            f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
+            f'right {now.year}, Open Government Licence v3.0.')
+    return {'kind': 'property', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS,
+            'url': PROPERTY_LINK, 'card': (f'Home sales in SE4, {label}', desc, ''),
+            'draw': {'mode': 'property', 'period': label, 'n': n, 'median': median,
+                     'flats': flats, 'houses': houses, 'n0': n0, 'median0': median0}}
+
+
+def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_item):
+    """Puts today's weather and this month's home sales card at the front of
+    the queue when they are due and not already posted or in review."""
+    london = now.astimezone(LONDON)
+    today = london.date().isoformat()
+    if (london.hour >= WEATHER_FROM_HOUR and state.get('weather_for') != today
+            and f'weather:{today}' not in held):
+        item = weather(now)
+        if item and item['for'] == today:
+            queue.insert(0, item)
+        elif item is None:
+            print('weather unreadable')
+    key = property_period(london.date())[0]
+    if (london.hour >= PROPERTY_FROM_HOUR and state.get('property_for') != key
+            and f'property:{key}' not in held):
+        item = homes(now)
+        if item:
+            queue.insert(0, item)
+        else:
+            print('home sales unreadable or empty')
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] == 'news':
+    if item['kind'] in ('news', 'weather', 'property'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1175,6 +1347,14 @@ def main():
     # Drafts held for review or already approved are not drafted again.
     held = rv.in_hand(state)
     queue = [i for i in queue if rv.item_id(i) not in held]
+    today = now.astimezone(LONDON).date().isoformat()
+    if not seeding:
+        # A weather draft not decided on its own day is out of date: drop it.
+        r = rv.review_state(state)
+        for iid in [k for k, v in r['held'].items() if v['kind'] == 'weather' and v['for'] < today]:
+            print(f'weather draft for {r["held"][iid]["for"]} expired undecided')
+            mark_posted(state, r['held'].pop(iid), now)
+        add_scheduled(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
@@ -1206,9 +1386,18 @@ def main():
             print('nothing new')
         return 0
 
-    if any(not i.get('duplicate_of') for i in queue_now):
+    if any(not i.get('duplicate_of') and not (i['kind'] == 'weather' and i['for'] != today)
+           for i in queue_now):
         client = login()
     for item in queue_now:
+        if item['kind'] == 'weather' and item['for'] != today:
+            # Approved too late for its day: a stale forecast is not posted.
+            print(f'weather for {item["for"]} approved after its day, not posted')
+            mark_posted(state, item, now)
+            if item in approved:
+                approved.remove(item)
+            save_state(state)
+            continue
         if item.get('duplicate_of'):
             # Recorded as posted, so it never comes back, but not sent.
             print(f'skipped, same story as {item["duplicate_of"]}: {item["title"]}')

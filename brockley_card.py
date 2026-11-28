@@ -4,8 +4,9 @@ thumbnail, drawn in the avatar's style (a London street-name plate on navy,
 Gill Sans, SE4 in red). His pick 28 November 2026, over plain text-only
 posts: the register carries no photo, so the bot draws its own.
 
-Two kinds: 'opening' (new on the register, usually awaiting inspection) and
-'rating' (its first food hygiene rating). Rendered by headless Chrome at
+Four kinds: 'opening' (new on the register, usually awaiting inspection),
+'rating' (its first food hygiene rating), and since 28 November 2026 (his
+call) 'weather' (the day's forecast) and 'property' (home sales in SE4). Rendered by headless Chrome at
 1200 x 628, the 1.91:1 shape Bluesky shows a link card's picture in.
 render() returns PNG bytes or None; a post without its picture still goes.
 """
@@ -69,12 +70,59 @@ def card_html(info):
             f'{FIT}</body></html>')
 
 
+EXTRA_CSS = """
+.big{position:absolute;left:72px;top:118px;font-size:150px;font-weight:600;line-height:1}
+.big small{font-size:70px;color:#c9cfdb;font-weight:500}
+.sub{position:absolute;left:72px;top:290px;font-size:44px;color:#fbfaf6}
+.rows{position:absolute;left:72px;top:356px;font-size:32px;color:#c9cfdb;line-height:1.35}
+.side{position:absolute;right:72px;bottom:72px;font-size:30px;color:#c9cfdb;text-align:right;line-height:1.35}
+.side b{color:#fbfaf6;font-weight:600}
+"""
+
+
+def weather_html(info):
+    """info: {day, cond, hi, lo, rain, wind, sunrise, sunset}."""
+    e = html.escape
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}{EXTRA_CSS}</style></head><body>'
+            f'<div class="tag">BROCKLEY WEATHER · {e(info["day"].upper())}</div>'
+            f'<div class="big">{info["hi"]}°<small> / {info["lo"]}°</small></div>'
+            f'<div class="sub">{e(info["cond"])}</div>'
+            f'<div class="rows">{info["rain"]} percent chance of rain<br>Wind up to {info["wind"]} mph</div>'
+            f'<div class="plate"><div>BROCKLEY <span>SE4</span></div></div>'
+            f'<div class="side">Sunrise <b>{e(info["sunrise"])}</b><br>Sunset <b>{e(info["sunset"])}</b></div>'
+            f'</body></html>')
+
+
+def property_html(info):
+    """info: {period, n, median, flats, houses, n0, median0} with flats and
+    houses as (count, median or None)."""
+    e = html.escape
+    money = lambda v: f'£{v:,}' if v else '–'
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}{EXTRA_CSS}</style></head><body>'
+            f'<div class="tag">HOME SALES IN SE4 · {e(info["period"].upper())}</div>'
+            f'<div class="big" style="font-size:130px">{money(info["median"])}</div>'
+            f'<div class="sub">median price, {info["n"]} sales</div>'
+            f'<div class="rows">Flats: {info["flats"][0]} at {money(info["flats"][1])}<br>'
+            f'Houses: {info["houses"][0]} at {money(info["houses"][1])}</div>'
+            f'<div class="plate"><div><span>SE4</span></div></div>'
+            f'<div class="side">A year earlier<br><b>{info["n0"]} sales at {money(info["median0"])}</b></div>'
+            f'</body></html>')
+
+
+def page_for(info):
+    if info['mode'] == 'weather':
+        return weather_html(info)
+    if info['mode'] == 'property':
+        return property_html(info)
+    return card_html(info)
+
+
 def render(info, runner=subprocess.run):
     """PNG bytes, or None if Chrome is missing or fails."""
     try:
         with tempfile.TemporaryDirectory() as d:
             page, out = Path(d) / 'card.html', Path(d) / 'card.png'
-            page.write_text(card_html(info), encoding='utf-8')
+            page.write_text(page_for(info), encoding='utf-8')
             runner([CHROME, '--headless=new', '--disable-gpu', '--hide-scrollbars',
                     f'--user-data-dir={d}/profile', '--force-device-scale-factor=1',
                     f'--window-size={WIDTH},{HEIGHT}', f'--screenshot={out}', page.as_uri()],

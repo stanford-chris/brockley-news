@@ -42,6 +42,8 @@ def in_review(now):
 def item_id(item):
     if item['kind'] == 'news':
         return 'news:' + item['keys'][0]
+    if item['kind'] in ('weather', 'property'):
+        return f'{item["kind"]}:{item["for"]}'
     return f'{item["kind"]}:{item["fhrsid"]}'
 
 
@@ -135,7 +137,8 @@ def mail(drafts, previews, send=subprocess.run, log=print):
     text, parts, images = [head, ''], [], []
     for i, (iid, item, body) in enumerate(drafts, 1):
         kind = {'news': f'News from {item.get("outlet", "")}', 'opening': 'New food place',
-                'rating': 'First hygiene rating'}[item['kind']]
+                'rating': 'First hygiene rating', 'weather': f'Weather for {item.get("for")}',
+                'property': 'Monthly home sales'}[item['kind']]
         text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item["url"]}', '']
         pic = ''
         if previews.get(iid):
