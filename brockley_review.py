@@ -85,18 +85,19 @@ def preview_html(item, text, image, avatar=None):
         if line.startswith('Covered by ') and item.get('coverage'):
             out = 'Covered by <span class="lnk">' + e(item['coverage'][0]) + '</span>'
         lines.append(out)
-    title, desc = item['card'][0], item['card'][1]
+    url = item.get('url') or ''
+    title, desc = (item.get('card') or ('', ''))[:2]
     pic = (f'<img src="data:image/png;base64,{base64.b64encode(image).decode()}">' if image else '')
-    host = re.sub(r'^www\.', '', item['url'].split('/')[2]) if '//' in item['url'] else ''
+    host = re.sub(r'^www\.', '', url.split('/')[2]) if '//' in url else ''
     av = (f'<img class="av" src="data:image/png;base64,{base64.b64encode(avatar).decode()}">'
           if avatar else '<div class="av"></div>')
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{PREVIEW_CSS}</style></head>'
             f'<body><div class="post">{av}<div class="body">'
             f'<div class="meta"><b>Brockley Beat</b> @brockleybeat.bsky.social</div>'
             f'<div class="text">{"<br>".join(lines)}</div>'
-            f'<div class="card">{pic}<div class="ci"><div class="ct">{e(title)}</div>'
-            f'<div class="cd">{e(desc)}</div><div class="cu">{e(host)}</div></div></div>'
-            f'</div></div></body></html>')
+            + (f'<div class="card">{pic}<div class="ci"><div class="ct">{e(title)}</div>'
+               f'<div class="cd">{e(desc)}</div><div class="cu">{e(host)}</div></div></div>' if url else '')
+            + '</div></div></body></html>')
 
 
 def preview_png(page, runner=subprocess.run):
@@ -139,13 +140,14 @@ def mail(drafts, previews, send=subprocess.run, log=print):
         kind = {'news': f'News from {item.get("outlet", "")}', 'opening': 'New food place',
                 'rating': 'First hygiene rating', 'weather': f'Weather for {item.get("for")}',
                 'property': 'Monthly home sales'}[item['kind']]
-        text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item["url"]}', '']
+        text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item.get("url") or "(no link)"}', '']
         pic = ''
         if previews.get(iid):
             images.append(previews[iid])
             pic = f'<p><img src="cid:{html.escape(Path(previews[iid]).name)}" style="max-width:560px;width:100%"></p>'
-        parts.append(f'<h3>{i}. {html.escape(kind)}</h3>{pic}'
-                     f'<p><a href="{html.escape(item["url"])}">{html.escape(item["url"])}</a></p>')
+        link = (f'<p><a href="{html.escape(item["url"])}">{html.escape(item["url"])}</a></p>'
+                if item.get('url') else '')
+        parts.append(f'<h3>{i}. {html.escape(kind)}</h3>{pic}{link}')
     page = ('<html><body style="font-family:-apple-system,Helvetica,sans-serif">'
             f'<p>{html.escape(head)}</p>' + '<hr>'.join(parts) + '</body></html>')
     with tempfile.NamedTemporaryFile('w', suffix='.html', delete=False) as fh:

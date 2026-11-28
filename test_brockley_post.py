@@ -929,9 +929,12 @@ class TestScheduled(unittest.TestCase):
     def test_weather_item(self):
         import json
         it = bp.weather_item(NOW, lambda url: json.dumps(self.WEATHER))
-        self.assertEqual(it['text'], 'Brockley today, Monday 30 November: rain, high of 11°C, low of 5°C, '
-                                     '100 percent chance of rain. Sunrise 7:41 a.m., sunset 3:56 p.m.')
-        self.assertEqual((it['for'], it['tags'], it['draw']['hi']), ('2026-11-30', ['Brockley', 'Lewisham'], 11))
+        self.assertEqual(it['text'], 'Monday 30 November, Brockley\n\n🌧️ Rain\n🌡️ High 11°C, low 5°C\n'
+                                     '☔ 100% chance of rain\n🍃 Wind up to 14 mph\n\n'
+                                     '🌅 Sunrise 7:41 a.m.\n🌇 Sunset 3:56 p.m.')
+        self.assertEqual((it['for'], it['tags'], it['url']), ('2026-11-30', ['Brockley', 'Lewisham'], None))
+        self.assertTrue(bp.post_text(it).build_text().endswith('3:56 p.m.\n\n#Brockley #Lewisham'))
+        self.assertEqual((bp.card_fields(it), bp.card_image(it, '')), (('', '', ''), None))
         self.assertIsNone(bp.weather_item(NOW, lambda url: None))
         self.assertIsNone(bp.weather_item(NOW, lambda url: '{"daily": {}}'))
 
@@ -1001,10 +1004,22 @@ class TestScheduled(unittest.TestCase):
         self.assertEqual((state['weather_for'], state['property_for']), ('2026-12-01', '2026-08'))
 
     def test_review_ids_and_card(self):
-        it = {'kind': 'weather', 'for': '2026-12-01', 'card': ('T', 'D', ''), 'draw': {'mode': 'weather'}}
-        self.assertEqual(rv.item_id(it), 'weather:2026-12-01')
+        it = {'kind': 'property', 'for': '2026-08', 'card': ('T', 'D', ''), 'draw': {'mode': 'property'}}
+        self.assertEqual((rv.item_id(it), rv.item_id({'kind': 'weather', 'for': '2026-12-01'})),
+                         ('property:2026-08', 'weather:2026-12-01'))
         self.assertEqual(bp.card_fields(it), ('T', 'D', ''))
-        self.assertEqual(bp.card_image(it, '', renderer=lambda info: info['mode'].encode()), b'weather')
+        self.assertEqual(bp.card_image(it, '', renderer=lambda info: info['mode'].encode()), b'property')
+
+    def test_weather_sends_without_a_card(self):
+        client = mock.Mock()
+        bp.send(client, {'kind': 'weather', 'text': 'Monday\n\n☀️ Clear sky', 'tags': ['Brockley'], 'url': None})
+        self.assertNotIn('embed', client.send_post.call_args.kwargs)
+        self.assertEqual(client.send_post.call_args.kwargs['text'].build_text(),
+                         'Monday\n\n☀️ Clear sky\n\n#Brockley')
+
+    def test_weather_emoji(self):
+        self.assertEqual([bp.weather_emoji(c) for c in (0, 2, 3, 45, 61, 73, 81, 95)],
+                         ['☀️', '⛅', '☁️', '🌫️', '🌧️', '🌨️', '🌦️', '⛈️'])
 
     def test_stale_approved_weather_not_posted(self):
         noon = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)

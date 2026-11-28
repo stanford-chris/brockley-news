@@ -950,7 +950,9 @@ def card_fields(item, fetcher=fetch):
     own tags where it can be read; else the headline, the feed's summary
     (Eastlondonlines' pages carry no og tags, checked 28 November 2026),
     and last the outlet's name."""
-    if item['kind'] in ('weather', 'property'):
+    if item['kind'] == 'weather':
+        return ('', '', '')                     # a text post: no card
+    if item['kind'] == 'property':
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1006,8 +1008,10 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
+    if item['kind'] == 'weather':
+        return None
     import brockley_card
-    draw = item['draw'] if item['kind'] in ('weather', 'property') else card_info(item)
+    draw = item['draw'] if item['kind'] == 'property' else card_info(item)
     return (renderer or brockley_card.render)(draw)
 
 
@@ -1036,6 +1040,8 @@ def shrink_image(data, runner=subprocess.run):
 
 def send(client, item):
     from atproto import models
+    if not item.get('url'):                     # a text post (the weather): no card
+        return client.send_post(text=post_text(item), langs=['en'])
     title, description, image_url = item.get('card') or card_fields(item)
     thumb = None
     data = card_image(item, image_url)
@@ -1068,7 +1074,7 @@ def post_text(item):
     # premises posts are not A.I.-written and carry no marker.
     marker = AI_MARKER if item.get('ai') else ''
     if marker or item.get('tags'):
-        tb.text('\n' + marker)
+        tb.text(('\n\n' if '\n' in item['text'] else '\n') + marker)
     for i, tag in enumerate(item.get('tags', [])):
         if i or marker:
             tb.text(' ')
@@ -1084,9 +1090,6 @@ WEATHER_API = ('https://api.open-meteo.com/v1/forecast?latitude=51.462&longitude
                '&daily=weather_code,temperature_2m_max,temperature_2m_min,'
                'precipitation_probability_max,sunrise,sunset,wind_speed_10m_max'
                '&timezone=Europe%2FLondon&forecast_days=1&wind_speed_unit=mph')
-# The Met Office's page for that point (geohash gcpuz0qeb) is titled "Lewisham
-# (Greater London) weather" (checked 28 November 2026).
-WEATHER_LINK = 'https://www.metoffice.gov.uk/weather/forecast/gcpuz0qeb'
 WEATHER_FROM_HOUR = 7            # the 7:07 run posts it, London time
 WMO = {0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog',
        48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle',
@@ -1123,26 +1126,42 @@ def long_day(d):
     return f'{d:%A} {d.day} {d:%B}'
 
 
+# Weather is a text post with no card, his call 28 November 2026, in the
+# shape of Seoul Sky's posts: one emoji line per value, grouped by blank
+# lines. Dates day first (a British account); °C only; wind in mph.
+WEATHER_EMOJI = {0: '☀️', 1: '🌤️', 2: '⛅', 3: '☁️', 45: '🌫️', 48: '🌫️', 80: '🌦️', 81: '🌦️',
+                 82: '🌦️', 95: '⛈️', 96: '⛈️', 99: '⛈️'}
+
+
+def weather_emoji(code):
+    if code in WEATHER_EMOJI:
+        return WEATHER_EMOJI[code]
+    if 71 <= code <= 77 or code in (85, 86):
+        return '🌨️'
+    return '🌧️'                     # drizzle, rain, freezing rain
+
+
 def weather_item(now, fetcher=fetch):
-    """Today's forecast for Brockley as a post, or None if unreadable."""
+    """Today's forecast for Brockley as a text post, or None if unreadable."""
     try:
         daily = json.loads(fetcher(WEATHER_API))['daily']
         day = datetime.strptime(daily['time'][0], '%Y-%m-%d')
-        info = {'mode': 'weather', 'day': long_day(day),
-                'cond': WMO.get(daily['weather_code'][0], 'Mixed weather'),
-                'hi': round(daily['temperature_2m_max'][0]), 'lo': round(daily['temperature_2m_min'][0]),
-                'rain': round(daily['precipitation_probability_max'][0] or 0),
-                'wind': round(daily['wind_speed_10m_max'][0]),
-                'sunrise': clock(daily['sunrise'][0]), 'sunset': clock(daily['sunset'][0])}
+        code = daily['weather_code'][0]
+        hi, lo = round(daily['temperature_2m_max'][0]), round(daily['temperature_2m_min'][0])
+        rain = round(daily['precipitation_probability_max'][0] or 0)
+        wind = round(daily['wind_speed_10m_max'][0])
+        sunrise, sunset = clock(daily['sunrise'][0]), clock(daily['sunset'][0])
     except (TypeError, ValueError, KeyError, IndexError):
         return None
-    text = (f'Brockley today, {info["day"]}: {info["cond"].lower()}, high of {info["hi"]}°C, '
-            f'low of {info["lo"]}°C, {info["rain"]} percent chance of rain. '
-            f'Sunrise {info["sunrise"]}, sunset {info["sunset"]}')   # "p.m." ends the sentence
+    text = (f'{long_day(day)}, Brockley\n\n'
+            f'{weather_emoji(code)} {WMO.get(code, "Mixed weather")}\n'
+            f'🌡️ High {hi}°C, low {lo}°C\n'
+            f'☔ {rain}% chance of rain\n'
+            f'🍃 Wind up to {wind} mph\n\n'
+            f'🌅 Sunrise {sunrise}\n'
+            f'🌇 Sunset {sunset}')
     return {'kind': 'weather', 'for': daily['time'][0], 'text': fit(text), 'tags': SCHEDULED_TAGS,
-            'url': WEATHER_LINK, 'draw': info,
-            'card': (f'Brockley weather, {info["day"]}',
-                     'Forecast from Open-Meteo.com (CC BY 4.0). The link goes to the Met Office.', '')}
+            'url': None}
 
 
 def month_add(year, month, n):
@@ -1377,11 +1396,11 @@ def main():
 
     if args.dry_run:
         for item in queue_now:
-            print(f'[POST{" approved" if item in approved else ""}] {item["text"]}\n        {item["url"]}')
+            print(f'[POST{" approved" if item in approved else ""}] {item["text"]}\n        {item.get("url") or "(no link)"}')
         for item in drafts:
             mark = (f'SKIP: same story as {item["duplicate_of"]}' if item.get('duplicate_of')
                     else 'DRAFT for review')
-            print(f'[{mark}] {post_text(item).build_text()}\n        {item["url"]}')
+            print(f'[{mark}] {post_text(item).build_text()}\n        {item.get("url") or "(no link)"}')
         if not queue_now and not drafts:
             print('nothing new')
         return 0

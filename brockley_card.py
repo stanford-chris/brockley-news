@@ -4,10 +4,10 @@ thumbnail, drawn in the avatar's style (a London street-name plate on navy,
 Gill Sans, SE4 in red). His pick 28 November 2026, over plain text-only
 posts: the register carries no photo, so the bot draws its own.
 
-Four kinds: 'opening' (new on the register, usually awaiting inspection),
+Three kinds: 'opening' (new on the register, usually awaiting inspection),
 'rating' (its first food hygiene rating), and since 28 November 2026 (his
-call) 'weather' (the day's forecast) and 'property' (home sales in SE4). Rendered by headless Chrome at
-1200 x 628, the 1.91:1 shape Bluesky shows a link card's picture in.
+call) 'property' (home sales in SE4). The weather is a text post with no
+card. Rendered by headless Chrome at 1200 x 628, the 1.91:1 shape Bluesky shows a link card's picture in.
 render() returns PNG bytes or None; a post without its picture still goes.
 """
 
@@ -80,19 +80,6 @@ EXTRA_CSS = """
 """
 
 
-def weather_html(info):
-    """info: {day, cond, hi, lo, rain, wind, sunrise, sunset}."""
-    e = html.escape
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}{EXTRA_CSS}</style></head><body>'
-            f'<div class="tag">BROCKLEY WEATHER · {e(info["day"].upper())}</div>'
-            f'<div class="big">{info["hi"]}°<small> / {info["lo"]}°</small></div>'
-            f'<div class="sub">{e(info["cond"])}</div>'
-            f'<div class="rows">{info["rain"]} percent chance of rain<br>Wind up to {info["wind"]} mph</div>'
-            f'<div class="plate"><div>BROCKLEY <span>SE4</span></div></div>'
-            f'<div class="side">Sunrise <b>{e(info["sunrise"])}</b><br>Sunset <b>{e(info["sunset"])}</b></div>'
-            f'</body></html>')
-
-
 def property_html(info):
     """info: {period, n, median, flats, houses, n0, median0} with flats and
     houses as (count, median or None)."""
@@ -110,8 +97,6 @@ def property_html(info):
 
 
 def page_for(info):
-    if info['mode'] == 'weather':
-        return weather_html(info)
     if info['mode'] == 'property':
         return property_html(info)
     return card_html(info)
