@@ -1,0 +1,97 @@
+# Brockley Beat
+
+A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsky.social](https://bsky.app/profile/brockleybeat.bsky.social). It is a public service: it links to the outlets' own stories and is not affiliated with any of them.
+
+**Status (28 November 2026):** built and seeded, but held. The hourly job is unloaded and disabled, and nothing posts until it is switched on. Its first week after that is reviewed by hand (see [First-week review](#first-week-review)).
+
+## What it posts
+
+| Kind | When | What |
+| --- | --- | --- |
+| News | Hourly, as stories appear | One sentence written by Claude from the outlet's headline and summary, above the outlet's link card |
+| New food places | Hourly, as they appear | A premises new to the Food Standards Agency register in SE4, with a drawn street-plate card |
+| First hygiene rating | When it appears | A follow-up for a place announced while awaiting inspection |
+| Weather | Daily, first run from 7:00 London | The day's forecast as a text post with emoji lines, no card |
+| Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
+| Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
+
+Posts go out between 7:00 and 22:59 London time, at most three a run.
+
+### News
+
+Stories come only from these outlets' own RSS feeds, never from Google News:
+
+The Lewisham Letter, Ladywell Live, Eastlondonlines (Lewisham section), My London (Lewisham and Brockley tags), Southwark News, Greenwich Wire, BBC News London, The Standard, Salamander News, SE Londoner and From the Murky Depths (Lewisham section).
+
+A story qualifies in one of two ways:
+
+- **It names the Brockley area:** Brockley, Crofton Park, Hilly Fields, Honor Oak, Ladywell, Telegraph Hill or SE4, or one of the area's ward councillors.
+- **It is a Lewisham story that affects Brockley:** council decisions, borough services, health, transport, schools and Lewisham town centre. A Sonnet check decides this, once per story (`BOROUGH_SYSTEM`, `borough_probe.py`). Crime, events and sites elsewhere in the borough are left out.
+
+Stories older than 48 hours are never posted.
+
+Each news post:
+
+- carries a sentence by Claude telling the reader something the headline does not, marked "A.I. summary";
+- uses only that story's own text, and a line with a number, weekday or month missing from that text is dropped (`untraced_facts`). Any line that fails falls back to a "Place · Outlet" label;
+- has obvious typos in local names, months and days fixed, and straight quotes curled;
+- tags the outlet's own Bluesky account where one is confirmed (`OUTLET_ACCOUNTS`: Salamander News and Greenwich Wire);
+- is skipped if another outlet's version of the same story was posted in the last two weeks.
+
+### Food premises
+
+New SE4 premises come from the FSA register (Lewisham is local authority 110). Each post links to the place's rating page and carries a card drawn by `brockley_card.py`. If one of the bot's own feeds has a story naming the place and its street, the post links it ("Covered by ..."). A place announced while awaiting inspection is followed for a year, so its first rating can get a post of its own.
+
+### Weather and home sales
+
+- **Weather:** the day's forecast from [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+- **Home sales:** HM Land Registry price paid data, through its open query service. The figures are standard sales of flats and houses, for the three months ending four months back, since recent sales take months to be registered. Contains HM Land Registry data © Crown copyright and database right, Open Government Licence v3.0.
+
+## First-week review
+
+Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing posts without approval:
+
+1. Each run drafts what it would post and mails every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
+2. The answer is given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejects those two and approves the rest, and `bb none` approves everything. The skill runs `brockley_post.py --decide`.
+3. Approved posts go out exactly as mailed, on the next run in posting hours.
+
+A rejected story never comes back. A weather draft not approved on its own day is dropped. Only the bot itself can send a review mail: a test once sent one.
+
+## Running it
+
+```
+python3 brockley_post.py             # one run: post (or draft) what is new
+python3 brockley_post.py --dry-run   # print what it would do; post, mail and save nothing
+python3 brockley_post.py --decide "2, 4"
+python3 brockley_watch.py --stdout   # the monthly watch, print only
+```
+
+The first run on an empty state records what is already out there and posts nothing.
+
+### Setup
+
+- **Bluesky:** an app password in the Keychain, `security add-generic-password -a brockleybeat.bsky.social -s brockleynews-bluesky -w`. The session is saved to `data/session.txt` (mode 600) so the password is used only when it expires.
+- **Claude:** the `claude` CLI, called as `claude -p --restricted --tools ''`, with no tools and stdin from /dev/null.
+- **Card drawing:** Google Chrome (headless) and Pillow. Mail goes through `~/Scripts/estate_mail.py`.
+- **Schedule:** `com.chrisstanford.brockleynews.plist` (hourly at :07) and `com.chrisstanford.brockleywatch.plist` (the 2nd of each month, 10:15). Both are copied into `~/Library/LaunchAgents` and loaded from there, never from this folder.
+
+`data/` is gitignored and holds the state, the session and the review drafts' pictures.
+
+## Monthly watch
+
+`brockley_watch.py` mails only when something new turns up, and changes nothing in the bot:
+
+- **Outlet accounts:** whether an outlet the bot does not yet tag has gained a Bluesky account. A handle on its own domain or a profile its homepage links to counts as confirmed; a bio naming the domain is a candidate to check. Only confirmed accounts are added, by hand.
+- **Cameras:** new non-TfL webcams within 7 km, from Windy's webcam API. It needs a free key in the Keychain as `windy-webcams-api`. No sky camera exists in SE4 today; the nearest is a private one about 6 km east, in SE9.
+
+## Files
+
+| File | What |
+| --- | --- |
+| `brockley_post.py` | The bot: feeds, checks, composing, posting |
+| `brockley_review.py` | The first-week review: drafts, preview pictures, mail, `--decide` |
+| `brockley_card.py` | Drawn cards for food premises and home sales |
+| `brockley_watch.py` | The monthly watch |
+| `borough_probe.py` | Live probe of the borough check on stories it has never seen (11 cases) |
+| `test_brockley_post.py`, `test_brockley_watch.py` | The tests: `python3 -m unittest` |
+| `avatar.png`, `avatar-source.html` | The avatar, a street-name plate |
