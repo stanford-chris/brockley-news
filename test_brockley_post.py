@@ -740,7 +740,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +862,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -948,6 +948,20 @@ class TestReview(unittest.TestCase):
         self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['flood'])
         self.assertEqual(state['floods'], {'064FWF43Lewisham': 2})
         self.assertNotIn(rv.item_id(flood), state['review']['held'])
+
+    def test_tfl_skips_review_but_keeps_hours(self):
+        tfl = {'kind': 'roadworks', 'for': 'TIMS-1', 'text': 'x', 'tags': [], 'url': 'https://t', 'card': ('a', 'b', '')}
+        base = lambda: {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                        'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        night = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)
+        state = base()
+        send, _ = self.run_main(state, [dict(tfl)], night)
+        self.assertEqual(send.call_args_list, [])                       # out of hours: waits
+        self.assertNotIn('roadworks:TIMS-1', state['review']['held'])    # and is not made a draft
+        state = base()
+        send, _ = self.run_main(state, [dict(tfl)], datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc))
+        self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['roadworks'])
+        self.assertEqual(state['roadworks'], ['TIMS-1'])
 
     def test_review_ends_on_5_december_london(self):
         self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
@@ -1348,6 +1362,75 @@ class TestPlanning(unittest.TestCase):
         self.assertEqual(rv.item_id(it), 'planning:2026-11-30')
         self.assertIsNone(bp.card_image(it, ''))
         self.assertEqual(bp.card_fields(it)[0], 'SE4 planning applications, week to 29 November')
+
+
+class TestTfL(unittest.TestCase):
+    def line(self, *statuses):
+        import json
+        return lambda url: json.dumps([{'lineStatuses': list(statuses)}])
+
+    PART = {'statusSeverity': 5, 'statusSeverityDescription': 'Part Closure',
+            'reason': 'WINDRUSH LINE: Saturday 28 and Sunday 29 November, no service between Highbury & Islington and New Cross Gate.',
+            'validityPeriods': [{'fromDate': '2026-11-28T01:00:00Z'}]}
+    GOOD = {'statusSeverity': 10, 'statusSeverityDescription': 'Good Service'}
+
+    def run_line(self, state, *statuses):
+        q = []
+        bp.add_windrush(state, q, NOW, set(), fetcher=self.line(*statuses))
+        return q
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_line(state, self.PART), [])
+        self.assertEqual(state['windrush'], ['Part Closure:2026-11-28T01:00:00Z'])
+
+    def test_new_disruption_posts_once_in_tfl_words(self):
+        state = {'windrush': []}
+        q = self.run_line(state, self.PART)
+        self.assertEqual(q[0]['text'], '🚆 Windrush line: Part Closure\n\nSaturday 28 and Sunday 29 November, no service '
+                                       'between Highbury & Islington and New Cross Gate.\n\nPowered by TfL Open Data')
+        bp.mark_posted(state, q[0], NOW)
+        reworded = dict(self.PART, reason='WINDRUSH LINE: reworded, same closure.')
+        self.assertEqual(self.run_line(state, reworded), [])
+
+    def test_good_service_after_an_announced_disruption(self):
+        state = {'windrush': ['Part Closure:2026-11-28T01:00:00Z']}
+        q = self.run_line(state, self.GOOD)
+        self.assertTrue(q[0]['text'].startswith('✅ Windrush line: good service'))
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual((state['windrush'], self.run_line(state, self.GOOD)), ([], []))
+
+    def test_long_reason_keeps_the_credit(self):
+        long = dict(self.PART, reason='WINDRUSH LINE: ' + 'word ' * 120)
+        text = self.run_line({'windrush': []}, long)[0]['text']
+        self.assertLessEqual(len(text), bp.POST_LIMIT - bp.TAG_LIMIT)
+        self.assertTrue(text.endswith('…\n\nPowered by TfL Open Data'))
+
+    def roads(self, *items):
+        import json
+        return lambda url: json.dumps(list(items))
+
+    def road(self, rid='TIMS-1', point='[-0.0332,51.4740]', severity='Moderate', closures=False):
+        return {'id': rid, 'point': point, 'severity': severity, 'hasClosures': closures,
+                'location': '[A2] NEW CROSS ROAD (SE14 ) (Lewisham)', 'comments': 'Lane restrictions for Thames Water works.',
+                'endDateTime': '2026-11-29T16:00:00Z'}
+
+    def test_road_works_near_and_not_minimal(self):
+        q = []
+        bp.add_roadworks({'roadworks': []}, q, NOW, set(), fetcher=self.roads(
+            self.road(), self.road('TIMS-2', severity='Minimal'), self.road('TIMS-3', severity='Minimal', closures=True),
+            self.road('TIMS-4', point='[-0.1276,51.5072]')))            # Westminster: too far
+        self.assertEqual([i['for'] for i in q], ['TIMS-3', 'TIMS-1'])
+        self.assertEqual(q[1]['text'], '🚧 [A2] New Cross Road\n\nLane restrictions for Thames Water works. '
+                                       'Until 29 November, 4:00 p.m.\n\nPowered by TfL Open Data')
+
+    def test_road_first_check_and_unreadable(self):
+        state = {}
+        bp.add_roadworks(state, [], NOW, set(), fetcher=self.roads(self.road()))
+        self.assertEqual(state, {'roadworks': ['TIMS-1']})
+        q = []
+        bp.add_roadworks(state, q, NOW, set(), fetcher=lambda url: None)
+        self.assertEqual((q, state), ([], {'roadworks': ['TIMS-1']}))
 
 
 class TestDryRun(unittest.TestCase):

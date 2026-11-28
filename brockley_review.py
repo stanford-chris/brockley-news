@@ -42,7 +42,8 @@ def in_review(now):
 def item_id(item):
     if item['kind'] == 'news':
         return 'news:' + item['keys'][0]
-    if item['kind'] in ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning'):
+    if item['kind'] in ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
+                        'roadworks'):
         return f'{item["kind"]}:{item["for"]}'
     return f'{item["kind"]}:{item["fhrsid"]}'
 
@@ -145,7 +146,8 @@ def mail(drafts, previews, send=subprocess.run, log=print):
         kind = {'news': f'News from {item.get("outlet", "")}', 'opening': 'New food place',
                 'rating': 'First hygiene rating', 'weather': f'Weather for {item.get("for")}',
                 'property': 'Monthly home sales', 'repost': 'Repost from Calico Libraries',
-                'flood': 'Flood warning', 'metwarning': 'Met Office weather warning', 'planning': 'Weekly planning digest'}[item['kind']]
+                'flood': 'Flood warning', 'metwarning': 'Met Office weather warning', 'planning': 'Weekly planning digest',
+                'windrush': 'Windrush line status', 'roadworks': 'Road works'}[item['kind']]
         text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item.get("url") or "(no link)"}', '']
         pic = ''
         if previews.get(iid):

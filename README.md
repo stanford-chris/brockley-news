@@ -14,11 +14,13 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Weather | Daily, first run from 7:00 London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
+| Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
+| Road works | When they appear | TfL main-road works within 1.5 km of Brockley station with closures or more than minimal impact |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings are the exception: they go out at once, at any hour.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings are the exception: they go out at once, at any hour. TfL posts skip the first-week review but keep posting hours.
 
 ### News
 
@@ -52,6 +54,10 @@ From the Environment Agency's open flood-monitoring API, for five areas that tou
 ### Planning digest
 
 From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open `api-guest` search, no key), Lewisham applications whose site address contains SE4 (the postcode field is empty in the data). Once a week it lists what was submitted or decided since the last digest: refusals first, then approvals, then new applications, as many as fit, then "…and N more", with the rest in the link card's description. Descriptions are cut mechanically to what is being done ("single storey rear extension"), and procedural applications (conditions, amendments, certificates) are named by type. What is new is tracked by application id, because the Datahub's `last_updated` changes for every record on a bulk sync. The first check records everything submitted or decided before the last seven days, so the first digest covers one week. The Datahub's API states no licence.
+
+### Windrush line and road works
+
+From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, so they skip the first-week review, but they keep posting hours. The first check of each records what is in force and posts nothing.
 
 ### Weather warnings
 

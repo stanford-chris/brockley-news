@@ -890,6 +890,10 @@ def mark_posted(state, item, now):
         state.setdefault('floods', {})[item['area']] = item['level']
     elif item['kind'] == 'metwarning':
         state.setdefault('met_warnings', {})[item['id']] = item['colour']
+    elif item['kind'] == 'windrush':
+        state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
+    elif item['kind'] == 'roadworks':
+        state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
     elif item['kind'] == 'planning':
         state['planning_for'] = item['for']
         for k, ids in (('planning_new', item['new_ids']), ('planning_decided', item['decided_ids'])):
@@ -980,7 +984,7 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] in ('property', 'flood', 'metwarning', 'planning'):
+    if item['kind'] in ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks'):
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1036,7 +1040,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning'):
+    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1615,6 +1619,123 @@ def add_planning(state, queue, now, held, item_for=planning_item):
         queue.insert(0, item)
 
 
+# -- TfL: the Windrush line and nearby road works ------------------------------------
+# His pick, 28 November 2026, from the sources searched that day. From TfL's
+# Unified API (no key), under TfL's open data licence, which asks for the
+# credit "Powered by TfL Open Data". Brockley, Honor Oak Park and Crofton Park's
+# Overground is the Windrush line. A post goes out for each line disruption
+# when it first appears (keyed by its status and start, so TfL rewording the
+# same closure does not repost), and "good service" once when they have all
+# cleared. Road works: TfL lists only main roads (113 London-wide on 28 November
+# 2026, one within 1.5 km); a post goes out for a new one within 1.5 km of
+# Brockley station that has closures or is worse than "Minimal". Both skip the
+# first-week review (TfL's own words) but wait for posting hours. The first
+# check records what is in force and posts nothing.
+TFL_CREDIT = 'Powered by TfL Open Data'
+WINDRUSH_API = 'https://api.tfl.gov.uk/Line/windrush/Status'
+WINDRUSH_LINK = 'https://tfl.gov.uk/tube-dlr-overground/status/'
+ROADS_API = 'https://api.tfl.gov.uk/Road/all/Disruption'
+ROADS_LINK = 'https://tfl.gov.uk/traffic/status/'
+BROCKLEY_STATION = (51.4645, -0.0375)
+ROADS_KM = 1.5
+ROAD_QUIET = ('Minimal', 'No impact')
+REVIEW_FREE_KINDS = ('windrush', 'roadworks')
+
+
+def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
+    """head, body and the TfL credit, the body cut so the credit stays in."""
+    tail = f'\n\n{TFL_CREDIT}'
+    room = limit - len(head) - len(tail) - 2
+    body = body if len(body) <= room else body[:room - 1].rstrip() + '…'
+    return f'{head}\n\n{body}{tail}'
+
+
+def add_windrush(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each new Windrush line disruption, and one when the
+    line is back to good service after the bot announced a disruption."""
+    try:
+        lines = json.loads(fetcher(WINDRUSH_API))
+        statuses = [st for line in lines for st in line['lineStatuses']]
+    except (TypeError, ValueError, KeyError):
+        print('Windrush line status unreadable')
+        return
+    current = {}
+    for st in statuses:
+        if st.get('statusSeverity') == 10:                       # Good Service
+            continue
+        start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
+        current[f"{st.get('statusSeverityDescription')}:{start}"] = st
+    if 'windrush' not in state:
+        state['windrush'] = sorted(current)
+        print(f'Windrush line: first check, recorded {len(current)} disruptions, posting nothing')
+        return
+    posted = state['windrush']
+    if not current and posted:
+        item = {'kind': 'windrush', 'for': 'good:' + ','.join(posted), 'key': None,
+                'text': tfl_text('✅ Windrush line: good service', 'The disruption has cleared.'),
+                'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
+                'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
+        if f'windrush:{item["for"]}' not in held:
+            queue.insert(0, item)
+        return
+    for key in [k for k in posted if k not in current]:
+        posted.remove(key)                                      # that one has ended
+    for key, st in current.items():
+        if key in posted:
+            continue
+        reason = ' '.join(re.sub(r'^\s*WINDRUSH LINE:\s*', '', st.get('reason') or '', flags=re.I).split())
+        item = {'kind': 'windrush', 'for': key, 'key': key,
+                'text': tfl_text(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption')}",
+                                 reason or 'See TfL for details.'),
+                'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
+                'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
+        if f'windrush:{key}' not in held:
+            queue.insert(0, item)
+
+
+def km_from_brockley(lat, lon):
+    import math
+    dlat = (lat - BROCKLEY_STATION[0]) * 111.2
+    dlon = (lon - BROCKLEY_STATION[1]) * 111.2 * math.cos(math.radians(BROCKLEY_STATION[0]))
+    return math.hypot(dlat, dlon)
+
+
+def add_roadworks(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each new TfL road disruption near Brockley that has
+    closures or more than minimal impact."""
+    try:
+        items = json.loads(fetcher(ROADS_API))
+        assert isinstance(items, list)
+    except (TypeError, ValueError, AssertionError):
+        print('TfL road disruptions unreadable')
+        return
+    near = {}
+    for x in items:
+        try:
+            lon, lat = json.loads(x.get('point') or '')
+        except (TypeError, ValueError):
+            continue
+        if km_from_brockley(lat, lon) <= ROADS_KM and (x.get('hasClosures') or x.get('severity') not in ROAD_QUIET):
+            near[x['id']] = x
+    if 'roadworks' not in state:
+        state['roadworks'] = sorted(near)
+        print(f'road works: first check, recorded {len(near)} near Brockley, posting nothing')
+        return
+    state['roadworks'] = [i for i in state['roadworks'] if i in near]
+    for rid, x in near.items():
+        if rid in state['roadworks']:
+            continue
+        where = re.sub(r'\s*\(SE\d+\s*\)', '', x.get('location') or 'A road near Brockley').strip()
+        where = re.sub(r'\s*\((?:Lewisham|Southwark|Greenwich)\)$', '', where)
+        until = london_when(x.get('endDateTime') or '')
+        body = ' '.join((x.get('comments') or '').split()) + (f' Until {until}' + ('' if until.endswith('.') else '.') if until else '')
+        item = {'kind': 'roadworks', 'for': rid, 'text': tfl_text(f"🚧 {where.title() if where.isupper() else where}", body),
+                'tags': SCHEDULED_TAGS, 'url': ROADS_LINK,
+                'card': ('TfL live traffic status', f'Road disruptions on London\'s main roads. {TFL_CREDIT}.', '')}
+        if f'roadworks:{rid}' not in held:
+            queue.insert(0, item)
+
+
 # -- Met Office weather warnings ------------------------------------------------------
 # His pick, 28 November 2026: the Met Office's National Severe Weather Warnings,
 # from its RSS feed for London & South East England (no key). It is chosen over
@@ -1729,7 +1850,8 @@ def reject_item(state, item, now):
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning'):
+    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
+                        'roadworks'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1840,6 +1962,8 @@ def main():
         add_floods(state, queue, now, held)
         add_met_warnings(state, queue, now, held)
         add_planning(state, queue, now, held)
+        add_windrush(state, queue, now, held)
+        add_roadworks(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
@@ -1851,6 +1975,10 @@ def main():
     # ("similar to flood warnings"); the text is the Met Office's own.
     urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
     queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
+    # TfL posts skip the review (TfL's own words) but keep posting hours; out
+    # of hours they are not marked, so the next run in hours finds them again.
+    review_free = [i for i in queue if i['kind'] in REVIEW_FREE_KINDS]
+    queue = [i for i in queue if i['kind'] not in REVIEW_FREE_KINDS]
 
     if reviewing:
         # First week: everything new becomes a draft; only approved drafts post.
@@ -1863,7 +1991,8 @@ def main():
         fresh = queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours else []
         add_lines(fresh, state.get('recent', []))
         add_coverage(fresh)
-    queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
+    queue_now = urgent + (review_free if in_hours else []) \
+        + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
     if not in_hours and (approved or fresh or (queue and not reviewing)):
         print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 
