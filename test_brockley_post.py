@@ -9,9 +9,10 @@ NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
 
 def rss(*items):
     body = ''.join(
-        f'<item><title>{t}</title><link>{l}</link>'
-        f'<pubDate>{d.strftime("%a, %d %b %Y %H:%M:%S +0000")}</pubDate></item>'
-        for t, l, d in items)
+        f'<item><title>{it[0]}</title><link>{it[1]}</link>'
+        f'<pubDate>{it[2].strftime("%a, %d %b %Y %H:%M:%S +0000")}</pubDate>'
+        f'<description>{it[3] if len(it) > 3 else ""}</description></item>'
+        for it in items)
     return f'<?xml version="1.0"?><rss version="2.0"><channel>{body}</channel></rss>'
 
 
@@ -30,28 +31,39 @@ def premise(i, name='Cafe', btype='Restaurant/Cafe/Canteen', pc='SE4 1AA'):
 
 
 class TestNews(unittest.TestCase):
-    def test_lewisham_feed_counts_in_full(self):
-        f = fetcher_for({LETTER: rss(('Council budget agreed', 'https://lewishamletter.co.uk/a', NOW))})
-        stories, _ = bp.collect_news(NOW, f)
-        self.assertEqual([s['title'] for s in stories], ['Council budget agreed'])
-
-    def test_london_feed_needs_a_place(self):
-        f = fetcher_for({STANDARD: rss(('Tube strike called', 'https://standard.co.uk/a', NOW),
-                                       ('Brockley pub reopens', 'https://standard.co.uk/b', NOW),
-                                       ('Brockley obituary: J Smith', 'https://standard.co.uk/c', NOW))})
+    def test_lewisham_alone_is_not_enough(self):
+        f = fetcher_for({LETTER: rss(('Lewisham council budget agreed', 'https://lewishamletter.co.uk/a', NOW),
+                                     ('Catford pub closes', 'https://lewishamletter.co.uk/b', NOW),
+                                     ('Brockley pub reopens', 'https://lewishamletter.co.uk/c', NOW))})
         stories, _ = bp.collect_news(NOW, f)
         self.assertEqual([s['title'] for s in stories], ['Brockley pub reopens'])
 
+    def test_place_in_summary_counts(self):
+        f = fetcher_for({STANDARD: rss(('Thieves pinch car bonnet', 'https://standard.co.uk/a', NOW,
+                                        'The car was parked in Telegraph Hill overnight.'))})
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual(len(stories), 1)
+
+    def test_wordpress_footer_naming_outlet_does_not_count(self):
+        f = fetcher_for({LETTER: rss(('Goldsmiths scraps Catford campus', 'https://l.co.uk/g', NOW,
+                                      'Plans dropped. The post Goldsmiths scraps Catford campus '
+                                      'appeared first on Ladywell Live .'))})
+        stories, _ = bp.collect_news(NOW, f)
+        self.assertEqual(stories, [])
+
+    def test_obituary_excluded(self):
+        self.assertFalse(bp.is_local('M. Brockley obituary (2026)'))
+
     def test_place_needs_word_boundary(self):
-        self.assertFalse(bp.is_local('Lewishamilton wins'))
+        self.assertFalse(bp.is_local('Brockleyhurst wins'))
         self.assertTrue(bp.is_local('Crime in SE4 falls'))
 
     def test_old_and_duplicate_stories_dropped(self):
         old = NOW - timedelta(hours=bp.WINDOW_HOURS + 1)
         f = fetcher_for({
-            LETTER: rss(('Old story in Lewisham', 'https://lewishamletter.co.uk/old', old),
-                        ('Lewisham market returns', 'https://lewishamletter.co.uk/m', NOW)),
-            STANDARD: rss(('Lewisham Market Returns', 'https://standard.co.uk/m', NOW)),
+            LETTER: rss(('Old story in Brockley', 'https://lewishamletter.co.uk/old', old),
+                        ('Brockley market returns', 'https://lewishamletter.co.uk/m', NOW)),
+            STANDARD: rss(('Brockley Market Returns', 'https://standard.co.uk/m', NOW)),
         })
         stories, _ = bp.collect_news(NOW, f)
         self.assertEqual([s['outlet'] for s in stories], ['The Lewisham Letter'])
@@ -99,7 +111,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(queue, [])
 
     def test_same_link_new_headline_not_reposted(self):
-        _, state = bp.plan(None, [self.story('First headline Lewisham', 'https://l.co.uk/s')], None, NOW)
+        _, state = bp.plan(None, [self.story('First headline Brockley', 'https://l.co.uk/s')], None, NOW)
         queue, _ = bp.plan(state, [self.story('Updated headline Lewisham', 'https://l.co.uk/s')], None, NOW)
         self.assertEqual(queue, [])
 

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """
-Brockley and Lewisham headlines for Bluesky, a public service.
+Brockley headlines for Bluesky, a public service.
 
 Two lanes, each post a headline or a line of text above a link card:
 
-1. News. Headlines from local outlets' own RSS feeds, each posted once. The
-   Lewisham-only feeds count in full; the London-wide ones count only when
-   the headline names a Lewisham place. Only these outlets are read, so a
-   content farm whose headline happens to say "Lewisham" never gets in
-   (one did in the daily digest, 28 November 2026, through Google News).
+1. News. Headlines from local outlets' own RSS feeds, each posted once,
+   when the headline or the outlet's summary names a place in the Brockley
+   area (PLACES). Lewisham as a whole is deliberately not enough (his call,
+   28 November 2026: "confine it to [Brockley] as much as possible"). Only
+   these outlets are read, so a content farm whose headline happens to name
+   the place never gets in (one did in the daily digest, 28 November 2026,
+   through Google News). The full article text is not searched: a Bakerloo
+   extension story mentioned Brockley only in passing in its body.
 2. Openings. Premises in SE4 that are new on the Food Standards Agency's
    hygiene register (Lewisham is local authority 110). The register has no
    "registered on" date, so "new" means an FHRSID this bot has not seen.
@@ -58,26 +61,25 @@ KEEP_DAYS = 14                   # how long a posted story is remembered
 MAX_IMAGE_BYTES = 950_000
 POST_LIMIT = 300                 # Bluesky's limit, in graphemes
 
-# (outlet, feed, place filter needed). All checked live 28 November 2026.
+# (outlet, feed). All checked live 28 November 2026; every one is filtered
+# by PLACES.
 FEEDS = (
-    ('The Lewisham Letter', 'https://lewishamletter.co.uk/feed/', False),
-    ('Ladywell Live', 'https://ladywell-live.org/feed/', False),
-    ('Eastlondonlines', 'https://www.eastlondonlines.co.uk/category/lewisham/feed/', False),
-    ('My London', 'https://www.mylondon.news/all-about/lewisham?service=rss', False),
-    ('My London', 'https://www.mylondon.news/all-about/brockley?service=rss', False),
-    ('My London', 'https://www.mylondon.news/all-about/catford?service=rss', False),
-    ('My London', 'https://www.mylondon.news/all-about/deptford?service=rss', False),
-    ('Southwark News', 'https://southwarknews.co.uk/feed/', True),
-    ('Greenwich Wire', 'https://greenwichwire.co.uk/feed/', True),
-    ('BBC News', 'https://feeds.bbci.co.uk/news/england/london/rss.xml', True),
-    ('The Standard', 'https://www.standard.co.uk/news/london/rss', True),
+    ('The Lewisham Letter', 'https://lewishamletter.co.uk/feed/'),
+    ('Ladywell Live', 'https://ladywell-live.org/feed/'),
+    ('Eastlondonlines', 'https://www.eastlondonlines.co.uk/category/lewisham/feed/'),
+    ('My London', 'https://www.mylondon.news/all-about/lewisham?service=rss'),
+    ('My London', 'https://www.mylondon.news/all-about/brockley?service=rss'),
+    ('Southwark News', 'https://southwarknews.co.uk/feed/'),
+    ('Greenwich Wire', 'https://greenwichwire.co.uk/feed/'),
+    ('BBC News', 'https://feeds.bbci.co.uk/news/england/london/rss.xml'),
+    ('The Standard', 'https://www.standard.co.uk/news/london/rss'),
 )
-# The same place names the daily digest uses. Every filtered feed is a
-# London outlet, so the names shared with places elsewhere (West Deptford,
-# New Jersey; a Forest Hill in Georgia) are safe here.
-PLACES = ('Lewisham', 'Brockley', 'Crofton Park', 'Ladywell', 'Honor Oak', 'Hilly Fields',
-          'Catford', 'SE4', 'Deptford', 'New Cross', 'Telegraph Hill', 'Sydenham',
-          'Forest Hill', 'Blackheath', 'Lee Green')
+# The Brockley area, his choice 28 November 2026. Ladywell is mostly SE13
+# but stays in: Ladywell Live was the best source of nearby stories when
+# measured. Lewisham, Catford, Deptford, New Cross, Sydenham, Forest Hill,
+# Blackheath and Lee Green were dropped that day.
+PLACES = ('Brockley', 'Crofton Park', 'Hilly Fields', 'Honor Oak', 'Ladywell',
+          'Telegraph Hill', 'SE4')
 PLACE_RE = re.compile(r'\b(?:' + '|'.join(re.escape(p) for p in PLACES) + r')\b', re.I)
 
 FSA_URL = ('https://api.ratings.food.gov.uk/Establishments'
@@ -115,7 +117,8 @@ def fetch(url, headers=(), binary=False):
 
 
 def parse_rss(text):
-    """[{title, link, published}] from RSS 2.0 text; ValueError if unreadable."""
+    """[{title, link, published, summary}] from RSS 2.0 text; ValueError if
+    unreadable. The summary is the item's description with tags removed."""
     try:
         root = ET.fromstring(text)
     except ET.ParseError as e:
@@ -132,7 +135,13 @@ def parse_rss(text):
                 published = published.replace(tzinfo=timezone.utc)
         except (TypeError, ValueError):
             continue        # undated items cannot be held to the window
-        items.append({'title': title, 'link': clean_link(link), 'published': published})
+        summary = re.sub(r'<[^>]+>', ' ', item.findtext('description') or '')
+        summary = ' '.join(html.unescape(summary).split())
+        # WordPress ends every summary "The post X appeared first on Ladywell
+        # Live.", which would make every Ladywell Live story local.
+        summary = re.sub(r'\s*The post .* appeared first on .*$', '', summary)
+        items.append({'title': title, 'link': clean_link(link), 'published': published,
+                      'summary': summary})
     return items
 
 
@@ -153,15 +162,19 @@ def link_key(link):
     return 'u:' + p.netloc.lower().removeprefix('www.') + p.path.rstrip('/')
 
 
-def is_local(title):
-    return bool(PLACE_RE.search(title)) and 'obituary' not in title.lower()
+def is_local(title, summary=''):
+    """A Brockley-area place in the headline or summary. "Obituary" aside:
+    Brockley is also a surname (an Albany, NY one reached Google News)."""
+    if 'obituary' in title.lower():
+        return False
+    return bool(PLACE_RE.search(title) or PLACE_RE.search(summary))
 
 
 def collect_news(now, fetcher=fetch):
     """(stories newest-last within the window, outlets that failed)."""
     cutoff = now - timedelta(hours=WINDOW_HOURS)
     stories, failed, seen = [], [], set()
-    for outlet, url, filtered in FEEDS:
+    for outlet, url in FEEDS:
         text = fetcher(url)
         try:
             items = parse_rss(text) if text else None
@@ -173,7 +186,7 @@ def collect_news(now, fetcher=fetch):
         for it in items:
             if it['published'] < cutoff or it['published'] > now + timedelta(hours=1):
                 continue
-            if filtered and not is_local(it['title']):
+            if not is_local(it['title'], it['summary']):
                 continue
             keys = {title_key(it['title']), link_key(it['link'])}
             if keys & seen:
