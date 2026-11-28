@@ -14,6 +14,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Weather | Daily, first run from 7:00 London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
+| Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 
 Posts go out between 7:00 and 22:59 London time, at most three a run.
 
@@ -41,6 +42,10 @@ Each news post:
 ### Food premises
 
 New SE4 premises come from the FSA register (Lewisham is local authority 110). Each post links to the place's rating page and carries a card drawn by `brockley_card.py`. If one of the bot's own feeds has a story naming the place and its street, the post links it ("Covered by ..."). A place announced while awaiting inspection is followed for a year, so its first rating can get a post of its own.
+
+### Flood warnings
+
+From the Environment Agency's open flood-monitoring API, for five areas that touch Brockley (`FLOOD_AREAS`): the Ravensbourne at Lewisham (including Ladywell), the Ravensbourne alert area, the Ravensbourne at Deptford, and the two tidal Thames areas covering Deptford, New Cross Gate and Lewisham. A post goes out when a warning is raised or changes level, and when one the bot announced is lifted. It uses the Agency's own words and links the GOV.UK page for the area. This uses Environment Agency flood and river level data from the real-time data API (Beta), under the Open Government Licence v3.0.
 
 ### Weather and home sales
 

@@ -740,7 +740,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +862,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1110,6 +1110,66 @@ class TestCalicoReposts(unittest.TestCase):
         bp.mark_posted(state, item, NOW)
         self.assertEqual(state['calico_done'], ['at://x/app.bsky.feed.post/a'])
         self.assertEqual((bp.card_fields(item), bp.card_image(item, '')), (('', '', ''), None))
+
+
+class TestFloods(unittest.TestCase):
+    def warning(self, area='064FWF43Lewisham', level=3, when='2026-11-30T15:15:00Z'):
+        return {'floodAreaID': area, 'severityLevel': level, 'timeSeverityChanged': when,
+                'description': 'Ravensbourne at Lewisham, Including Ladywell, London Borough of Lewisham'}
+
+    def feed(self, *warnings):
+        import json
+        return lambda url: json.dumps({'items': list(warnings)})
+
+    def run_floods(self, state, *warnings):
+        queue = []
+        bp.add_floods(state, queue, NOW, set(), fetcher=self.feed(*warnings))
+        return queue
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_floods(state, self.warning()), [])
+        self.assertEqual(state['floods'], {'064FWF43Lewisham': 3})
+
+    def test_new_warning_and_text(self):
+        q = self.run_floods({'floods': {}}, self.warning(), self.warning(area='064FWF43Catford'))
+        self.assertEqual(len(q), 1)                                   # Catford is not watched
+        self.assertEqual(q[0]['text'], '🟡 Flood alert: Ravensbourne at Lewisham, Including Ladywell, '
+                                       'London Borough of Lewisham\n\nFlooding is possible. Be prepared.'
+                                       '\n\nEnvironment Agency, 30 November, 3:15 p.m.')
+        self.assertEqual((q[0]['tags'], q[0]['url']), (['Ladywell', 'Lewisham'],
+                         'https://check-for-flooding.service.gov.uk/target-area/064FWF43Lewisham'))
+
+    def test_same_level_is_quiet_and_change_posts(self):
+        state = {'floods': {'064FWF43Lewisham': 3}}
+        self.assertEqual(self.run_floods(state, self.warning()), [])
+        q = self.run_floods(state, self.warning(level=2))
+        self.assertTrue(q[0]['text'].startswith('🟠 Flood warning:'))
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(state['floods'], {'064FWF43Lewisham': 2})
+
+    def test_lifted_posts_only_if_announced(self):
+        self.assertEqual(self.run_floods({'floods': {}}, self.warning(level=4)), [])
+        q = self.run_floods({'floods': {'064FWF43Lewisham': 3}}, self.warning(level=4))
+        self.assertTrue(q[0]['text'].startswith('✅ Flood warning no longer in force:'))
+
+    def test_gone_from_feed_is_forgotten(self):
+        state = {'floods': {'064FWF43Lewisham': 4}}
+        self.assertEqual(self.run_floods(state), [])
+        self.assertEqual(state['floods'], {})
+
+    def test_unreadable_feed_changes_nothing(self):
+        state = {'floods': {'064FWF43Lewisham': 3}}
+        queue = []
+        bp.add_floods(state, queue, NOW, set(), fetcher=lambda url: None)
+        self.assertEqual((queue, state['floods']), ([], {'064FWF43Lewisham': 3}))
+
+    def test_card_and_review_id(self):
+        it = bp.flood_item(self.warning())
+        self.assertEqual(bp.card_fields(it)[0], 'Ravensbourne at Lewisham, Including Ladywell, London Borough '
+                                                'of Lewisham: flood information')
+        self.assertIsNone(bp.card_image(it, ''))
+        self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00Z')
 
 
 class TestDryRun(unittest.TestCase):

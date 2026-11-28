@@ -885,6 +885,8 @@ def mark_posted(state, item, now):
         state[item['kind'] + '_for'] = item['for']
     elif item['kind'] == 'repost':
         state.setdefault('calico_done', []).append(item['for'])
+    elif item['kind'] == 'flood':
+        state.setdefault('floods', {})[item['area']] = item['level']
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
         p = item['premises']
@@ -971,7 +973,7 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] == 'property':
+    if item['kind'] in ('property', 'flood'):
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
@@ -1027,7 +1029,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost'):
+    if item['kind'] in ('weather', 'repost', 'flood'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1329,12 +1331,87 @@ def add_reposts(state, queue, now, held, fetcher=fetch):
                       'text': f'Repost of Calico Libraries (@{CALICO}):\n\n{text}', 'tags': []})
 
 
+# -- flood warnings ----------------------------------------------------------------
+# His pick, 28 November 2026, the first source beyond news outlets: Environment
+# Agency flood alerts and warnings for the areas around Brockley, from its open
+# flood-monitoring API (no key, Open Government Licence). The areas, chosen
+# from the 23 within 4 km that day, are the ones that touch Brockley; Catford,
+# Bell Green and the Quaggy at Lee are left out as elsewhere in the borough.
+# A post goes out when a warning is raised or changes level, and when one the
+# bot announced is lifted. The first check records what is in force and posts
+# nothing.
+FLOODS_API = 'https://environment.data.gov.uk/flood-monitoring/id/floods'
+FLOOD_PAGE = 'https://check-for-flooding.service.gov.uk/target-area/'
+FLOOD_AREAS = {                  # floodAreaID: tags
+    '064FWF43Lewisham': ['Ladywell', 'Lewisham'],   # Ravensbourne at Lewisham, including Ladywell
+    '064WAF43Ravnsbrn': ['Lewisham'],               # Ravensbourne alert area, Lewisham, Bromley, Greenwich, Croydon
+    '064FWF43Deptford': ['Lewisham'],               # Ravensbourne at Deptford
+    '063FWT23BermB': ['Lewisham'],                  # Tidal Thames at Deptford, incl. New Cross Gate
+    '063WAT232S': ['Lewisham'],                     # Tidal Thames alert area, Greenwich, Lewisham, Southwark...
+}
+FLOOD_LEVELS = {                 # severityLevel: (emoji and name, what it means), the EA's own words
+    1: ('🔴 Severe flood warning', 'Severe flooding. Danger to life.'),
+    2: ('🟠 Flood warning', 'Flooding is expected. Immediate action required.'),
+    3: ('🟡 Flood alert', 'Flooding is possible. Be prepared.'),
+    4: ('✅ Flood warning no longer in force', 'The Environment Agency has lifted it.'),
+}
+
+
+def london_when(iso):
+    """'2026-11-28T15:15:00Z' -> '28 November, 3:15 p.m.' in London time, or ''."""
+    try:
+        d = datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(LONDON)
+    except (AttributeError, ValueError):
+        return ''
+    return f'{d.day} {d:%B}, {clock(d.strftime("%Y-%m-%dT%H:%M"))}'
+
+
+def flood_item(w):
+    area, level = w['floodAreaID'], w['severityLevel']
+    name, meaning = FLOOD_LEVELS[level]
+    where = ' '.join((w.get('description') or area).split())
+    when = london_when(w.get('timeSeverityChanged') or w.get('timeRaised') or '')
+    text = f'{name}: {where}\n\n{meaning}' + (f'\n\nEnvironment Agency, {when}' if when else '')
+    return {'kind': 'flood', 'for': f'{area}:{level}:{w.get("timeSeverityChanged", "")}', 'area': area,
+            'level': level, 'text': fit(text), 'tags': FLOOD_AREAS[area], 'url': FLOOD_PAGE + area,
+            'card': (f'{where}: flood information', 'Environment Agency flood warnings and advice. '
+                     'Contains public sector information licensed under the Open Government Licence v3.0.', '')}
+
+
+def add_floods(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each watched flood warning that is new, has changed
+    level, or was announced and is now lifted."""
+    try:
+        items = json.loads(fetcher(FLOODS_API))['items']
+    except (TypeError, ValueError, KeyError):
+        print('flood warnings unreadable')
+        return
+    current = {w['floodAreaID']: w for w in items
+               if w.get('floodAreaID') in FLOOD_AREAS and w.get('severityLevel') in FLOOD_LEVELS}
+    if 'floods' not in state:
+        state['floods'] = {a: w['severityLevel'] for a, w in current.items()}
+        print(f'flood warnings: first check, recorded {len(current)} in force, posting nothing')
+        return
+    posted = state['floods']
+    for area in [a for a in posted if a not in current]:
+        del posted[area]                          # gone from the feed: forget it
+    for area, w in current.items():
+        level = w['severityLevel']
+        if posted.get(area) == level:
+            continue
+        if level == 4 and area not in posted:     # lifted before we ever announced it
+            continue
+        item = flood_item(w)
+        if f'flood:{item["for"]}' not in held:
+            queue.insert(0, item)                 # ahead of the news
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property', 'repost'):
+    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1442,6 +1519,7 @@ def main():
             mark_posted(state, r['held'].pop(iid), now)
         add_scheduled(state, queue, now, held)
         add_reposts(state, queue, now, held)
+        add_floods(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
