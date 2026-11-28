@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
@@ -256,6 +257,81 @@ class TestBoroughCheck(unittest.TestCase):
         asked = []
         bp.judge_borough(st, [self.a], NOW, lambda t: asked.append(t) or {})
         self.assertEqual(asked, [])
+
+
+class FakeSession:
+    def __init__(self, text):
+        self.text = text
+
+    def export(self):
+        return self.text
+
+
+def fake_client_class(log, bad_sessions=(), refresh_to=None):
+    """A stand-in for atproto's Client that records what login used."""
+    from atproto import exceptions
+
+    class Fake:
+        def __init__(self):
+            self.callbacks = []
+
+        def on_session_change(self, cb):
+            self.callbacks.append(cb)
+
+        def login(self, login=None, password=None, session_string=None):
+            if session_string is not None:
+                log.append(('session', session_string))
+                if session_string in bad_sessions:
+                    raise exceptions.UnauthorizedError(None)
+                new = refresh_to or session_string
+                if refresh_to:
+                    for cb in self.callbacks:
+                        cb('refresh', FakeSession(new))
+                return
+            log.append(('password', login, password))
+            for cb in self.callbacks:
+                cb('create', FakeSession('created-session'))
+    return Fake
+
+
+class TestLogin(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / 'session.txt'
+        self.pw = lambda account, service: 'pw'
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_first_login_uses_password_and_saves_session_privately(self):
+        log = []
+        bp.login(client_class=fake_client_class(log), password_for=self.pw, session_path=self.path)
+        self.assertEqual(log, [('password', bp.HANDLE, 'pw')])
+        self.assertEqual(self.path.read_text(), 'created-session')
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_saved_session_reused_without_password(self):
+        self.path.write_text('saved')
+        log = []
+        def no_password(*a):
+            raise AssertionError('password read')
+        bp.login(client_class=fake_client_class(log), password_for=no_password, session_path=self.path)
+        self.assertEqual(log, [('session', 'saved')])
+
+    def test_refreshed_session_is_saved(self):
+        self.path.write_text('old')
+        bp.login(client_class=fake_client_class([], refresh_to='refreshed'),
+                 password_for=self.pw, session_path=self.path)
+        self.assertEqual(self.path.read_text(), 'refreshed')
+
+    def test_refused_session_falls_back_to_password_once(self):
+        self.path.write_text('revoked')
+        log = []
+        bp.login(client_class=fake_client_class(log, bad_sessions={'revoked'}),
+                 password_for=self.pw, session_path=self.path)
+        self.assertEqual(log, [('session', 'revoked'), ('password', bp.HANDLE, 'pw')])
+        self.assertEqual(self.path.read_text(), 'created-session')
 
 
 class TestPremises(unittest.TestCase):

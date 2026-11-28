@@ -59,6 +59,7 @@ from zoneinfo import ZoneInfo
 HANDLE = 'brockleybeat.bsky.social'   # Brockley Beat, his choice 28 November 2026
 KEYCHAIN_SERVICE = 'brockleynews-bluesky'
 STATE_FILE = Path(__file__).resolve().parent / 'data' / 'state.json'
+SESSION_FILE = Path(__file__).resolve().parent / 'data' / 'session.txt'   # gitignored with data/
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
       '(KHTML, like Gecko) Version/18.0 Safari/605.1.15')
 LONDON = ZoneInfo('Europe/London')
@@ -460,16 +461,57 @@ def keychain_password(account, service):
     return r.stdout.strip()
 
 
-def login(retries=4):
+def save_session(text, path=None):
+    """The session string, readable by this user only. It holds live tokens."""
+    path = Path(path or SESSION_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.touch(mode=0o600)
+    tmp.chmod(0o600)
+    tmp.write_text(text, encoding='utf-8')
+    tmp.replace(path)
+
+
+def login(retries=4, client_class=None, password_for=None, session_path=None):
+    """A logged-in client, reusing the saved session when it still works.
+
+    Bluesky limits password logins (createSession): a refused login on 28
+    November 2026 reported 10 a day. So the session is saved after every
+    login and refresh, and the password is used only when there is no saved
+    session or it no longer works. The library refreshes an expiring access
+    token by itself; the callback saves the new one."""
     from atproto import Client, exceptions
+    client_class = client_class or Client
+    password_for = password_for or keychain_password
+    session_path = Path(session_path or SESSION_FILE)
     if not HANDLE:
         raise RuntimeError('HANDLE is not set: the account does not exist yet')
-    password = keychain_password(HANDLE, KEYCHAIN_SERVICE)
+
+    def fresh():
+        c = client_class()
+        # A plain function: the library ignores bound methods here.
+        c.on_session_change(lambda event, session: save_session(session.export(), session_path))
+        return c
+
+    try:
+        saved = session_path.read_text(encoding='utf-8').strip()
+    except FileNotFoundError:
+        saved = ''
+    if saved:
+        try:
+            c = fresh()
+            c.login(session_string=saved)
+            return c
+        except (exceptions.AtProtocolError, ValueError) as exc:
+            print(f'saved session refused ({type(exc).__name__}); logging in with the password')
+
+    password = password_for(HANDLE, KEYCHAIN_SERVICE)
     last = None
     for attempt in range(retries):
         try:
-            c = Client()
+            c = fresh()
             c.login(HANDLE, password)
+            print('logged in with the password')
             return c
         except exceptions.NetworkError as exc:
             last = exc
