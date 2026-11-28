@@ -42,7 +42,7 @@ def in_review(now):
 def item_id(item):
     if item['kind'] == 'news':
         return 'news:' + item['keys'][0]
-    if item['kind'] in ('weather', 'property'):
+    if item['kind'] in ('weather', 'property', 'repost'):
         return f'{item["kind"]}:{item["for"]}'
     return f'{item["kind"]}:{item["fhrsid"]}'
 
@@ -96,7 +96,7 @@ def preview_html(item, text, image, avatar=None):
             f'<div class="meta"><b>Brockley Beat</b> @brockleybeat.bsky.social</div>'
             f'<div class="text">{"<br>".join(lines)}</div>'
             + (f'<div class="card">{pic}<div class="ci"><div class="ct">{e(title)}</div>'
-               f'<div class="cd">{e(desc)}</div><div class="cu">{e(host)}</div></div></div>' if url else '')
+               f'<div class="cd">{e(desc)}</div><div class="cu">{e(host)}</div></div></div>' if url and title else '')
             + '</div></div></body></html>')
 
 
@@ -144,7 +144,7 @@ def mail(drafts, previews, send=subprocess.run, log=print):
     for i, (iid, item, body) in enumerate(drafts, 1):
         kind = {'news': f'News from {item.get("outlet", "")}', 'opening': 'New food place',
                 'rating': 'First hygiene rating', 'weather': f'Weather for {item.get("for")}',
-                'property': 'Monthly home sales'}[item['kind']]
+                'property': 'Monthly home sales', 'repost': 'Repost from Calico Libraries'}[item['kind']]
         text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item.get("url") or "(no link)"}', '']
         pic = ''
         if previews.get(iid):

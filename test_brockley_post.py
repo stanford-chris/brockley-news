@@ -723,7 +723,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -845,7 +845,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), \
+             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1035,6 +1035,64 @@ class TestScheduled(unittest.TestCase):
         send, _ = TestReview.run_main(self, state, [], noon)
         send.assert_not_called()
         self.assertEqual((state['review']['approved'], state['weather_for']), ([], '2026-11-29'))
+
+
+class TestCalicoReposts(unittest.TestCase):
+    SINCE = '2026-11-28T12:00:00+00:00'
+
+    def feed(self, *posts):
+        import json
+        out = []
+        for uri, when, text, *reason in posts:
+            entry = {'post': {'uri': f'at://did:plc:calico/app.bsky.feed.post/{uri}', 'cid': 'cid' + uri,
+                              'record': {'createdAt': when, 'text': text}}}
+            if reason:
+                entry['reason'] = {'$type': 'app.bsky.feed.defs#reasonRepost'}
+            out.append(entry)
+        return lambda url: json.dumps({'feed': list(reversed(out))})
+
+    def test_first_check_records_time_and_reposts_nothing(self):
+        state, queue = {}, []
+        bp.add_reposts(state, queue, NOW, set(), fetcher=lambda url: self.fail('fetched'))
+        self.assertEqual((queue, state['calico_since']), ([], NOW.isoformat()))
+
+    def test_only_new_crofton_park_posts(self):
+        state, queue = {'calico_since': self.SINCE}, []
+        bp.add_reposts(state, queue, NOW, set(), fetcher=self.feed(
+            ('old', '2026-11-20T10:00:00Z', 'Zines at Crofton Park Library'),
+            ('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed on Monday'),
+            ('b', '2026-11-29T11:00:00Z', 'New books at Forest Hill'),
+            ('c', '2026-11-29T12:00:00Z', 'Crofton Park book club', 'repost'),
+            ('d', '2026-11-30T09:00:00Z', 'Book club at crofton  park tonight')))
+        self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['a', 'd'])
+        self.assertEqual(queue[0]['url'], 'https://bsky.app/profile/calicolibraries.com/post/a')
+        self.assertTrue(queue[0]['text'].startswith('Repost of Calico Libraries (@calicolibraries.com):'))
+        self.assertEqual(rv.item_id(queue[0]), 'repost:' + queue[0]['for'])
+
+    def test_done_and_held_are_skipped(self):
+        uri = 'at://did:plc:calico/app.bsky.feed.post/a'
+        feed = self.feed(('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed'))
+        for state, held in (({'calico_since': self.SINCE, 'calico_done': [uri]}, set()),
+                            ({'calico_since': self.SINCE}, {'repost:' + uri})):
+            queue = []
+            bp.add_reposts(state, queue, NOW, held, fetcher=feed)
+            self.assertEqual(queue, [])
+
+    def test_unreadable_feed_queues_nothing(self):
+        queue = []
+        bp.add_reposts({'calico_since': self.SINCE}, queue, NOW, set(), fetcher=lambda url: None)
+        self.assertEqual(queue, [])
+
+    def test_send_reposts_and_marks_done(self):
+        item = {'kind': 'repost', 'for': 'at://x/app.bsky.feed.post/a', 'cid': 'c1', 'text': 't', 'tags': []}
+        client = mock.Mock()
+        bp.send(client, item)
+        client.repost.assert_called_once_with('at://x/app.bsky.feed.post/a', 'c1')
+        client.send_post.assert_not_called()
+        state = {'posted': {}}
+        bp.mark_posted(state, item, NOW)
+        self.assertEqual(state['calico_done'], ['at://x/app.bsky.feed.post/a'])
+        self.assertEqual((bp.card_fields(item), bp.card_image(item, '')), (('', '', ''), None))
 
 
 class TestDryRun(unittest.TestCase):

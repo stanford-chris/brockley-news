@@ -866,6 +866,8 @@ def mark_posted(state, item, now):
                                                'summary': summary_line(item.get('summary', ''), 300)})
     elif item['kind'] in ('weather', 'property'):
         state[item['kind'] + '_for'] = item['for']
+    elif item['kind'] == 'repost':
+        state.setdefault('calico_done', []).append(item['for'])
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
         p = item['premises']
@@ -950,8 +952,8 @@ def card_fields(item, fetcher=fetch):
     own tags where it can be read; else the headline, the feed's summary
     (Eastlondonlines' pages carry no og tags, checked 28 November 2026),
     and last the outlet's name."""
-    if item['kind'] == 'weather':
-        return ('', '', '')                     # a text post: no card
+    if item['kind'] in ('weather', 'repost'):
+        return ('', '', '')                     # a text post or a repost: no card
     if item['kind'] == 'property':
         return tuple(item['card'][:2]) + ('',)
     if item['kind'] != 'news':
@@ -1008,7 +1010,7 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] == 'news':
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] == 'weather':
+    if item['kind'] in ('weather', 'repost'):
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1040,6 +1042,8 @@ def shrink_image(data, runner=subprocess.run):
 
 def send(client, item):
     from atproto import models
+    if item['kind'] == 'repost':
+        return client.repost(item['for'], item['cid'])
     if not item.get('url'):                     # a text post (the weather): no card
         return client.send_post(text=post_text(item), langs=['en'])
     title, description, image_url = item.get('card') or card_fields(item)
@@ -1262,12 +1266,54 @@ def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_
             print('home sales unreadable or empty')
 
 
+# -- reposts of Calico Libraries -------------------------------------------------
+# Calico Libraries (@calicolibraries.com) runs Crofton Park Library, the
+# nearest to Brockley; he pointed it out 28 November 2026 and chose plain
+# reposts of its posts that name Crofton Park: their words, credited, no A.I.
+# About 6 such posts from June to November 2026 (zines, book club, closures).
+# Replies and their own reposts are skipped. The first check records the
+# time and reposts nothing, so launch day is not a run of old posts.
+CALICO = 'calicolibraries.com'
+CALICO_FEED = ('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed'
+               f'?actor={CALICO}&limit=30&filter=posts_no_replies')
+CALICO_RE = re.compile(r'\bCrofton\s+Park\b', re.I)
+
+
+def bsky_web_url(uri):
+    """at://did/app.bsky.feed.post/rkey -> https://bsky.app/profile/<handle>/post/rkey"""
+    return f'https://bsky.app/profile/{CALICO}/post/{uri.rsplit("/", 1)[-1]}'
+
+
+def add_reposts(state, queue, now, held, fetcher=fetch):
+    """Queues Calico posts naming Crofton Park made since the first check."""
+    if 'calico_since' not in state:
+        state['calico_since'] = now.isoformat()
+        print('Calico Libraries: first check, recorded the time, reposting nothing')
+        return
+    try:
+        feed = json.loads(fetcher(CALICO_FEED))['feed']
+    except (TypeError, ValueError, KeyError):
+        print('Calico Libraries feed unreadable')
+        return
+    done = set(state.get('calico_done', []))
+    for entry in reversed(feed):                      # oldest first
+        post = entry.get('post') or {}
+        record = post.get('record') or {}
+        uri, cid, text = post.get('uri'), post.get('cid'), record.get('text', '')
+        if (entry.get('reason') or not uri or not cid or uri in done
+                or f'repost:{uri}' in held or record.get('createdAt', '') <= state['calico_since']
+                or not CALICO_RE.search(text)):
+            continue
+        queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'url': bsky_web_url(uri),
+                      'text': f'Repost of Calico Libraries (@{CALICO}):\n\n{text}', 'tags': []})
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property'):
+    if item['kind'] in ('news', 'weather', 'property', 'repost'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -1374,6 +1420,7 @@ def main():
             print(f'weather draft for {r["held"][iid]["for"]} expired undecided')
             mark_posted(state, r['held'].pop(iid), now)
         add_scheduled(state, queue, now, held)
+        add_reposts(state, queue, now, held)
     approved = rv.review_state(state)['approved']
     reviewing = rv.in_review(now)
     hour = now.astimezone(LONDON).hour
