@@ -205,6 +205,9 @@ class TestTidy(unittest.TestCase):
         self.assertEqual(bp.strip_outlet('Big news | Salamander News', 'Salamander News'), 'Big news')
         self.assertEqual(bp.strip_outlet('Live music in Ladywell', 'Ladywell Live'),
                          'Live music in Ladywell')
+        self.assertEqual(bp.strip_outlet('Clock Tower restored - Murky Depths', 'From the Murky Depths'),
+                         'Clock Tower restored')
+        self.assertEqual(bp.strip_outlet('Big news – The Standard', 'The Standard'), 'Big news')
 
     def test_news_card_fields_tidied(self):
         page = ('<meta property="og:title" content="Show in Brockly Max - Ladywell Live">'

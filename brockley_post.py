@@ -94,6 +94,9 @@ FEEDS = (
     ('Salamander News', 'https://www.salamandernews.org/rss/'),
     ('SE Londoner', 'https://www.selondoner.co.uk/tag/lewisham/feed'),
     ('SE Londoner', 'https://www.selondoner.co.uk/feed'),
+    # Lewisham section only, his call 28 November 2026: the main feed is mostly
+    # Greenwich and Kent. About 3 posts a month, mostly Lewisham town centre.
+    ('From the Murky Depths', 'https://www.fromthemurkydepths.co.uk/category/lewisham/feed/'),
 )
 # The Brockley area, his choice 28 November 2026. Ladywell is mostly SE13
 # but stays in: Ladywell Live was the best source of nearby stories when
@@ -129,6 +132,7 @@ LEWISHAM_FEEDS = {
     'https://www.mylondon.news/all-about/lewisham?service=rss',
     'https://www.salamandernews.org/rss/',
     'https://www.selondoner.co.uk/tag/lewisham/feed',
+    'https://www.fromthemurkydepths.co.uk/category/lewisham/feed/',
 }
 
 # The borough check. Bump BOROUGH_VERSION whenever BOROUGH_SYSTEM changes,
@@ -308,8 +312,12 @@ def tidy(text):
 
 def strip_outlet(title, outlet):
     """'Headline - Ladywell Live' -> 'Headline': the outlet name some sites
-    add to their page titles, which the card already shows as its link."""
-    return re.sub(r'\s+[-–—|:]\s+' + re.escape(outlet) + r'\s*$', '', title, flags=re.I).strip()
+    add to their page titles, which the card already shows as its link.
+    A leading "From the" or "The" may be missing there: From the Murky
+    Depths titles its pages "... - Murky Depths"."""
+    names = {outlet, re.sub(r'^(?:from\s+)?the\s+', '', outlet, flags=re.I)}
+    alts = '|'.join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.sub(r'\s+[-–—|:]\s+(?:' + alts + r')\s*$', '', title, flags=re.I).strip()
 
 
 def is_local(title, summary='', in_lewisham=False):
