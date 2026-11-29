@@ -994,6 +994,24 @@ class TestReview(unittest.TestCase):
         self.assertNotIn('roadworks:TIMS-1', state['review']['held'])
         self.assertEqual(state['roadworks'], ['TIMS-1'])
 
+    def test_templated_kinds_skip_review_but_keep_posting_hours(self):
+        police = {'kind': 'police', 'ward': 'Brockley', 'for': 'Brockley:2026-09', 'text': 'x',
+                  'tags': [], 'url': 'https://p'}
+        news = news_item('Story', 'https://s')
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, _ = self.run_main(state, [dict(police), news],
+                                datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc))
+        self.assertEqual(send.call_args_list, [])
+        self.assertNotIn(rv.item_id(police), state['review']['held'])
+        self.assertIn(rv.item_id(news), state['review']['held'])
+        state['review']['held'].clear()
+        send, _ = self.run_main(state, [dict(police), news],
+                                datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc))
+        self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['police'])
+        self.assertNotIn(rv.item_id(police), state['review']['held'])
+        self.assertIn(rv.item_id(news), state['review']['held'])
+
     def test_review_ends_on_5_december_london(self):
         self.assertTrue(rv.in_review(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc)))
         self.assertFalse(rv.in_review(datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)))

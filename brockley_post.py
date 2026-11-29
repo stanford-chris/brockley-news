@@ -3001,22 +3001,23 @@ def main():
     urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
     queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
 
+    drafts = []
     if reviewing:
-        # First week: everything new becomes a draft; only approved drafts post.
-        drafts = queue[:rv.MAX_DRAFTS]
+        # First week: news, food premises and reposts become drafts and post
+        # only once approved; the templated kinds go on as below, his call
+        # 29 November 2026 (rv.REVIEWED_KINDS).
+        drafts = [i for i in queue if i['kind'] in rv.REVIEWED_KINDS][:rv.MAX_DRAFTS]
         add_lines(drafts, state.get('recent', []))
         add_coverage(drafts)
-        fresh = []
-    else:
-        drafts = []
-        fresh = (queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours
-                 else [i for i in queue if i['kind'] == 'weather'][:1])
-        add_lines(fresh, state.get('recent', []))
-        add_coverage(fresh)
+        queue = [i for i in queue if i['kind'] not in rv.REVIEWED_KINDS]
+    fresh = (queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours
+             else [i for i in queue if i['kind'] == 'weather'][:1])
+    add_lines(fresh, state.get('recent', []))
+    add_coverage(fresh)
     # The day's weather goes out before posting hours start (WEATHER_FROM).
     early = [i for i in approved if i['kind'] == 'weather'][:1] + [i for i in fresh if i['kind'] == 'weather']
     queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else early[:1])
-    if not in_hours and (approved or fresh or (queue and not reviewing)):
+    if not in_hours and (approved or fresh or queue):
         print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 
     if args.dry_run:

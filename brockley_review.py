@@ -14,6 +14,12 @@ nothing posts until he has seen it:
 
 From REVIEW_UNTIL the bot posts by itself. Drafts still undecided then stay
 held until decided; nothing he has not seen posts.
+
+Only REVIEWED_KINDS are held, his call 29 November 2026 (he goes to bed
+early in London's day, so overnight drafts waited half a day): news, whose
+line Claude writes; food premises openings and ratings; and reposts of other
+accounts. Every other kind is templated from its data and posts within
+posting hours as it would after the review week.
 """
 
 import base64
@@ -32,6 +38,7 @@ REVIEW_UNTIL = datetime(2026, 12, 5, tzinfo=ZoneInfo('Europe/London'))
 ESTATE_MAIL = Path.home() / 'Scripts' / 'estate_mail.py'
 SUBJECT = '[brockley beat] review'
 MAX_DRAFTS = 15                  # per mail; the rest wait for the next one
+REVIEWED_KINDS = ('news', 'opening', 'rating', 'repost')   # the rest skip review
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 
