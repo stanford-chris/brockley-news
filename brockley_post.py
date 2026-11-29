@@ -1332,10 +1332,16 @@ def property_item(now, sales_for=se4_sales):
     houses = summarise([x for x in sales if x[1] in HOUSE_TYPES])
     if not n:
         return None
-    then = f', against {n0} sales at £{median0:,} in the same months of {int(s0[:4]) if s0[:4] == e0[:4] else int(e0[:4])}' \
-        if n0 else ''
-    text = f'Home sales in SE4, {label}: {n} sales at a median price of £{median:,}{then}.'
     money = lambda v: f'£{v:,}' if v else 'no sales'
+    year0 = int(s0[:4]) if s0[:4] == e0[:4] else int(e0[:4])
+    # One fact a line with an emoji, like the weather post, his ask 29
+    # November 2026 (it was one long sentence).
+    lines = [f'Home sales in SE4, {label}:', '', f'🏠 {n} sales, median £{median:,}']
+    if n0:
+        lines.append(f'📅 Same months of {year0}: {n0} sales, median £{median0:,}')
+    lines += ['', f'🏢 Flats: {flats[0]}, median {money(flats[1])}',
+              f'🏡 Houses: {houses[0]}, median {money(houses[1])}']
+    text = '\n'.join(lines)
     desc = (f'Flats: {flats[0]} at {money(flats[1])} median. Houses: {houses[0]} at {money(houses[1])}. '
             f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
             f'right {now.year}, Open Government Licence v3.0.')

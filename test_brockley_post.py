@@ -1037,8 +1037,9 @@ class TestScheduled(unittest.TestCase):
         then_sales = [(450000, 'flat-maisonette'), (700000, 'semi-detached')]
         it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                               lambda s, e: now_sales if s.startswith('2026') else then_sales)
-        self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026: 3 sales at a median price of '
-                                     '£500,000, against 2 sales at £575,000 in the same months of 2025.')
+        self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026:\n\n🏠 3 sales, median £500,000\n'
+                                     '📅 Same months of 2025: 2 sales, median £575,000\n\n'
+                                     '🏢 Flats: 2, median £450,000\n🏡 Houses: 1, median £800,000')
         self.assertEqual((it['for'], it['draw']['flats'], it['draw']['houses']),
                          ('2026-08', (2, 450000), (1, 800000)))
         self.assertIn('Open Government Licence', it['card'][1])
