@@ -185,6 +185,9 @@ PLATFORMS = {'bsky.app', 'youtube.com', 'youtu.be', 'm.youtube.com', 'instagram.
              'twitter.com', 'facebook.com', 'tiktok.com', 'wp.me', 'dlvr.it', 'bit.ly', 'linktr.ee',
              'google.com', 'maps.app.goo.gl', 'goo.gl', 'open.spotify.com', 'eventbrite.co.uk',
              'eventbrite.com', 'flickr.com', 'threads.net', 'reddit.com', 'en.wikipedia.org'}
+# Google-hosted blogs are left out, his call 28 November 2026; the first
+# sweep, 29 November, offered transpont.blogspot.com regardless.
+LEFT_OUT = re.compile(r'(^|\.)(blogspot\.[a-z.]+|blogger\.com|sites\.google\.com)$')
 # The London Datastore's API ignores q, rows and start (29 November 2026:
 # every query gave all 1,314 datasets), so the whole catalogue comes in one
 # call, about 10 MB, and about five datasets a month are new. data.gov.uk's
@@ -368,6 +371,7 @@ def check_sources(seen, judged_datasets, now, client=None, get=get_json, judge=j
                                'posts_this_month': len(a['posts']), 'sample_posts': [t[:200] for t in a['posts'][:3]]})
         skip = known_domains()
         sites = [s for s in sites.values() if s['domain'] and s['domain'] not in skip
+                 and not LEFT_OUT.search(s['domain'])
                  and f'site:{s["domain"]}' not in seen]
         for s in sorted(sites, key=lambda s: -len(s['posts']))[:MAX_SITES]:
             cid = f's{len(info) + 1}'

@@ -162,7 +162,9 @@ class TestSources(unittest.TestCase):
                 post('at://3', 'did:bot', 'roadworks.bsky.social', 'Road works on Brockley Road',
                      link='https://youtube.com/x'),
                 post('at://4', 'did:known', 'transpontine.bsky.social', 'Brockley gig',
-                     link='https://www.brockleymax.co.uk/x')]
+                     link='https://www.brockleymax.co.uk/x'),
+                post('at://5', 'did:known', 'transpontine.bsky.social', 'Brockley history',
+                     link='https://transpont.blogspot.com/2026/11/x.html')]
 
     def judge_keep(self, keep_kinds_ids=None):
         self.asked = []
@@ -201,6 +203,7 @@ class TestSources(unittest.TestCase):
         self.assertNotIn('transpontine.bsky.social', handles)      # already reposted
         self.assertNotIn('youtube.com', domains)                    # a platform
         self.assertNotIn('brockleymax.co.uk', domains)              # already a feed
+        self.assertNotIn('transpont.blogspot.com', domains)         # Google-hosted: left out
         bio = next(c for c in self.asked if c.get('handle') == 'crofton.bsky.social')['bio']
         self.assertEqual(bio, 'bio of did:local')
 
