@@ -1789,12 +1789,23 @@ class TestFixMyStreet(unittest.TestCase):
                       {'id': 'O', 'ward': 'Telegraph Hill', 'kind': 'Other'}])
         item = bp.fixmystreet_item({'fms_pending': pending}, '2026-11-28', NOW)
         self.assertEqual(item['text'], '📋 7 problems reported on FixMyStreet this week in the four SE4 wards\n\n'
-                                       'Fly-tipping 5 · Street lights 1 · other 1\n\n'
-                                       'Brockley 5 · Ladywell 1 · Telegraph Hill 1')
+                                       '🛋️ Fly-tipping 5\n💡 Street lights 1\n➕ Other 1\n\n'
+                                       '📍 Brockley 5\n📍 Ladywell 1\n📍 Telegraph Hill 1')
         state = {'fms_pending': pending + [{'id': 'late', 'ward': 'Brockley', 'kind': 'Graffiti'}]}
         bp.mark_posted(state, item, NOW)
         self.assertEqual(([r['id'] for r in state['fms_pending']], state['fixmystreet_for']), (['late'], '2026-11-28'))
         self.assertEqual(bp.fixmystreet_item({'fms_pending': []}, 'k', NOW), {'empty': True})
+
+    def test_every_kind_has_an_emoji_and_a_long_digest_folds_into_other(self):
+        self.assertEqual({n for _, n in bp.FMS_KINDS} | {'Other'}, set(bp.FMS_EMOJI))
+        names = ['Abandoned vehicles', 'Street cleaning', 'Street lights', 'Fly-tipping', 'Pavements', 'Graffiti']
+        pending = [{'id': f'{k}{i}', 'ward': w, 'kind': k} for k in names for i in range(120)
+                   for w in bp.FMS_WARDS[:1]] + [{'id': f'w{w}', 'ward': w, 'kind': 'Bins'} for w in bp.FMS_WARDS]
+        text = bp.fixmystreet_item({'fms_pending': pending}, 'k', NOW)['text']
+        self.assertLessEqual(len(text), bp.POST_LIMIT - bp.TAG_LIMIT)
+        self.assertFalse(text.endswith('…'))
+        self.assertIn('➕ Other ', text)
+        self.assertIn('📍 Telegraph Hill 1', text)
 
     def test_kinds(self):
         self.assertEqual([bp.fms_kind(c) for c in ('Fly Tipping', 'Light on during daylight hours',

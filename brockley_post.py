@@ -2244,6 +2244,10 @@ FMS_KINDS = (                    # what a category contains: the name it is coun
     ('pavement', 'Pavements'), ('drain', 'Drains'), ('road', 'Roads'),
 )
 
+FMS_EMOJI = {'Graffiti': '🎨', 'Fly-tipping': '🛋️', 'Street lights': '💡', 'Potholes': '🕳️', 'Litter': '🚮',
+             'Street cleaning': '🧹', 'Bins': '🗑️', 'Parking': '🅿️', 'Abandoned vehicles': '🚗', 'Trees': '🌳',
+             'Pavements': '🚶', 'Drains': '💧', 'Roads': '🛣️', 'Other': '➕'}
+
 
 def fms_kind(category):
     c = (category or '').lower()
@@ -2300,14 +2304,20 @@ def fixmystreet_item(state, key, now):
     if not pending:
         return {'empty': True}
     kinds = Counter(r['kind'] for r in pending).most_common()
-    named = [(k, n) for k, n in kinds if k != 'Other'][:4]
-    rest = len(pending) - sum(n for _, n in named)
-    by_kind = ' · '.join(f'{k} {n}' for k, n in named) + (f' · other {rest}' if rest else '')
     wards = Counter(r['ward'] for r in pending)
-    by_ward = ' · '.join(f'{w} {wards[w]}' for w in FMS_WARDS if wards[w])
+    ward_lines = [f'📍 {w} {wards[w]}' for w in FMS_WARDS if wards[w]]
     n = len(pending)
-    text = (f'📋 {n} problem{"s" if n != 1 else ""} reported on FixMyStreet this week in the four SE4 wards\n\n'
-            f'{by_kind}\n\n{by_ward}')
+    head = f'📋 {n} problem{"s" if n != 1 else ""} reported on FixMyStreet this week in the four SE4 wards'
+    # One line each, his call 29 November 2026. Up to four kinds by name; a
+    # kind that will not fit goes into "Other" rather than being cut off.
+    for shown in range(4, -1, -1):
+        named = [(k, c) for k, c in kinds if k != 'Other'][:shown]
+        rest = n - sum(c for _, c in named)
+        kind_lines = ([f'{FMS_EMOJI.get(k, "📌")} {k} {c}' for k, c in named]
+                      + ([f'{FMS_EMOJI["Other"]} Other {rest}'] if rest else []))
+        text = '\n\n'.join([head, '\n'.join(kind_lines), '\n'.join(ward_lines)])
+        if len(text) <= POST_LIMIT - TAG_LIMIT:
+            break
     return {'kind': 'fixmystreet', 'for': key, 'ids': [r['id'] for r in pending], 'text': fit(text),
             'tags': ['Brockley', 'Lewisham'], 'url': FMS_LINK,
             'card': ('FixMyStreet: Lewisham', 'Problems reported to Lewisham Council through FixMyStreet.', '')}
