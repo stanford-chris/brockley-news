@@ -93,7 +93,7 @@ From the Met Office's National Severe Weather Warnings Service (NSWWS) on the We
 
 ### Reposts
 
-Plain reposts, the other account's own words, with no A.I. and no text added. Replies and the account's own reposts are skipped, and the first check of each account records the time so nothing older is reposted (`REPOSTS`):
+Plain reposts, the other account's own words, with no A.I. and no text added. A reply in the account's own thread is reposted when the bot reposted the post it answers, whatever it says, so ONGOING, UPDATE and CLEARED notices follow their first notice; a reply to anything not reposted, or rejected in review, is skipped. The account's own reposts are skipped, and the first check of each account records the time so nothing older is reposted (`REPOSTS`):
 
 - **Calico Libraries** (@calicolibraries.com), which runs Crofton Park Library: posts that name Crofton Park.
 - **Transpontine** (@transpontine.bsky.social), a New Cross and Deptford history and culture account: posts that name the Brockley area, using the same place list as the news. 9 of its 88 own posts from August 2025 to November 2026 would have qualified.

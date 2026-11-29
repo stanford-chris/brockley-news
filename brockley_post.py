@@ -1440,6 +1440,12 @@ def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_
 # every own post, since all are local (24 from November 2024 to November 2026:
 # new cafes, One Tree Hill events, Honor Oak Park train disruption).
 # The same text from any account is reposted only once in KEEP_DAYS.
+# A reply in the account's own thread is reposted when the bot reposted its
+# parent, whatever it says, his call 30 November 2026 ("not reposting updates
+# defeats the point"): Southeastern threads its ONGOING, UPDATE and CLEARED
+# notices under the first one, each replying to the one before. A reply whose
+# parent was not reposted (or was rejected in review) is skipped, so no update
+# arrives without its notice. This holds for every account in the table.
 REPOSTS = {                      # handle: (name, what a post must match)
     'calicolibraries.com': ('Calico Libraries', re.compile(r'\bCrofton\s+Park\b', re.I)),
     'transpontine.bsky.social': ('Transpontine', PLACE_RE),
@@ -1448,7 +1454,7 @@ REPOSTS = {                      # handle: (name, what a post must match)
     'friends.honoroak.org': ('Friends of Honor Oak', re.compile(r'\S')),
 }
 REPOST_FEED = ('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed'
-               '?actor={}&limit=30&filter=posts_no_replies')
+               '?actor={}&limit=30&filter=posts_and_author_threads')
 
 
 def repost_textkey(text):
@@ -1467,6 +1473,7 @@ def add_reposts(state, queue, now, held, fetcher=fetch):
     made since that account's first check."""
     since_all = state.setdefault('repost_since', {})
     done = set(state.get('repost_done', []))
+    followed = done - set(state.get('repost_rejected', []))   # actually reposted
     seen_texts = set(state.get('repost_texts', {}))
     for handle, (name, pattern) in REPOSTS.items():
         if handle not in since_all:
@@ -1483,11 +1490,16 @@ def add_reposts(state, queue, now, held, fetcher=fetch):
             record = post.get('record') or {}
             uri, cid, text = post.get('uri'), post.get('cid'), record.get('text', '')
             textkey = repost_textkey(text)
+            reply = record.get('reply')
+            wanted = ((reply.get('parent') or {}).get('uri') in followed if reply
+                      else pattern.search(text))
             if (entry.get('reason') or not uri or not cid or uri in done
                     or f'repost:{uri}' in held or record.get('createdAt', '') <= since_all[handle]
-                    or not pattern.search(text) or (textkey and textkey in seen_texts)):
+                    or not wanted or (textkey and textkey in seen_texts)):
                 continue
             seen_texts.add(textkey)
+            done.add(uri)
+            followed.add(uri)                             # its own replies may follow it in this run
             queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'name': name, 'textkey': textkey,
                           'url': bsky_web_url(uri, handle),
                           'text': f'Repost of {name} (@{handle}):\n\n{text}', 'tags': []})
@@ -2869,6 +2881,8 @@ def reject_item(state, item, now):
     followed for its first rating."""
     if item['kind'] == 'news' or item['kind'] in KEYED_KINDS:
         mark_posted(state, item, now)
+        if item['kind'] == 'repost':        # in repost_done too, but its thread is not followed
+            state.setdefault('repost_rejected', []).append(item['for'])
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
     else:

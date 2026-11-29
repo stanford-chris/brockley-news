@@ -1200,8 +1200,11 @@ class TestReposts(unittest.TestCase):
         for uri, when, text, *reason in posts:
             entry = {'post': {'uri': f'at://did:plc:{who}/app.bsky.feed.post/{uri}', 'cid': 'cid' + uri,
                               'record': {'createdAt': when, 'text': text}}}
-            if reason:
+            if reason and reason[0] == 'repost':
                 entry['reason'] = {'$type': 'app.bsky.feed.defs#reasonRepost'}
+            elif reason:                                  # ('reply', parent rkey)
+                parent = {'uri': f'at://did:plc:{who}/app.bsky.feed.post/{reason[1]}', 'cid': 'cid' + reason[1]}
+                entry['post']['record']['reply'] = {'parent': parent, 'root': parent}
             out.append(entry)
         return json.dumps({'feed': list(reversed(out))})
 
@@ -1279,6 +1282,51 @@ class TestReposts(unittest.TestCase):
         bp.mark_posted(state, item, NOW)
         self.assertEqual(state['repost_done'], ['at://x/app.bsky.feed.post/a'])
         self.assertEqual((bp.card_fields(item), bp.card_image(item, '')), (('', '', ''), None))
+
+    def test_thread_updates_follow_a_reposted_notice(self):
+        se = {'serailway.bsky.social': self.SINCE}
+        feed = self.feed(('n', '2026-11-29T13:26:00Z', 'NEW: signalling fault at #Lewisham'),
+                         ('u1', '2026-11-29T15:28:00Z', 'ONGOING: trains still cannot stop', 'reply', 'n'),
+                         ('u2', '2026-11-29T20:12:00Z', 'CLEARED: trains back to normal', 'reply', 'u1'),
+                         ('x', '2026-11-29T21:05:00Z', 'UPDATE: Slade Green train moving', 'reply', 'other'),
+                         who='se')
+        # The notice and its whole thread in one run, in order; a reply to a
+        # post never reposted is skipped though it is Southeastern's own.
+        queue = []
+        bp.add_reposts({'repost_since': dict(se)}, queue, NOW, set(), fetcher=lambda url: feed)
+        self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['n', 'u1', 'u2'])
+        # A later run: the notice is done, so its updates still follow.
+        queue = []
+        bp.add_reposts({'repost_since': dict(se), 'repost_done': ['at://did:plc:se/app.bsky.feed.post/n']},
+                       queue, NOW, set(), fetcher=lambda url: feed)
+        self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['u1', 'u2'])
+
+    def test_thread_updates_of_a_notice_not_reposted_are_skipped(self):
+        # The 29 November signalling fault: the notice was rejected in review
+        # (not in repost_done) and is now older than the account's first check.
+        se = {'serailway.bsky.social': '2026-11-29T14:00:00+00:00'}
+        feed = self.feed(('n', '2026-11-29T13:26:00Z', 'NEW: signalling fault at #Lewisham'),
+                         ('u1', '2026-11-29T15:28:00Z', 'ONGOING: Lewisham still skipped', 'reply', 'n'),
+                         who='se')
+        queue = []
+        bp.add_reposts({'repost_since': dict(se)}, queue, NOW, set(), fetcher=lambda url: feed)
+        self.assertEqual(queue, [])
+        # Rejected in review: recorded in repost_done, but its thread is not followed.
+        state = {'repost_since': dict(se), 'posted': {}}
+        bp.reject_item(state, {'kind': 'repost', 'for': 'at://did:plc:se/app.bsky.feed.post/n'}, NOW)
+        self.assertIn('at://did:plc:se/app.bsky.feed.post/n', state['repost_done'])
+        bp.add_reposts(state, queue, NOW, set(), fetcher=lambda url: feed)
+        self.assertEqual(queue, [])
+
+    def test_thread_rule_holds_for_every_account(self):
+        for handle in bp.REPOSTS:
+            who = handle.split('.')[0]
+            feed = self.feed(('u', '2026-11-29T15:00:00Z', 'zzz', 'reply', 'n'), who=who)
+            queue = []
+            bp.add_reposts({'repost_since': {h: self.SINCE for h in bp.REPOSTS},
+                            'repost_done': [f'at://did:plc:{who}/app.bsky.feed.post/n']},
+                           queue, NOW, set(), fetcher=lambda url, h=handle, f=feed: f if h in url else '{"feed": []}')
+            self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['u'], handle)
 
     def test_reposts_skip_the_review_week(self):
         # His call, 30 November 2026: reposts go out at once during the review.
