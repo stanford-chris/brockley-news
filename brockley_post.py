@@ -1319,6 +1319,11 @@ def summarise(sales):
     return len(prices), (int(statistics.median(prices)) if prices else None)
 
 
+# The source, not the place and months again: those are the post's first
+# line and the picture's header, his call 29 November 2026.
+PROPERTY_CARD_TITLE = 'HM Land Registry price paid data'
+
+
 def property_item(now, sales_for=se4_sales):
     """The monthly home sales card due this month, or None if the data
     could not be read or is empty."""
@@ -1347,7 +1352,7 @@ def property_item(now, sales_for=se4_sales):
     desc = (f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
             f'right {now.year}, Open Government Licence v3.0.')
     return {'kind': 'property', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS,
-            'url': PROPERTY_LINK, 'card': (f'Home sales in SE4, {label}', desc, ''),
+            'url': PROPERTY_LINK, 'card': (PROPERTY_CARD_TITLE, desc, ''),
             'draw': {'mode': 'property', 'period': label, 'n': n, 'median': median,
                      'flats': flats, 'houses': houses, 'n0': n0, 'median0': median0}}
 
