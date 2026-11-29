@@ -1032,14 +1032,17 @@ class TestScheduled(unittest.TestCase):
         self.assertEqual(bp.property_period(date(2027, 5, 1))[1], 'November 2026 to January 2027')
 
     def test_property_item(self):
-        now_sales = [(400000, 'flat-maisonette'), (500000, 'flat-maisonette'), (800000, 'terraced'),
-                     (9000000, 'otherPropertyType')]
-        then_sales = [(450000, 'flat-maisonette'), (700000, 'semi-detached')]
+        now_sales = [(400000, 'flat-maisonette', True, 'Breakspears Road'),
+                     (500000, 'flat-maisonette', False, 'Breakspears Road'),
+                     (800000, 'terraced', False, 'Wickham Road'),
+                     (9000000, 'otherPropertyType', True, 'Breakspears Road')]
+        then_sales = [(450000, 'flat-maisonette', False, 'X'), (700000, 'semi-detached', False, 'Y')]
         it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                               lambda s, e: now_sales if s.startswith('2026') else then_sales)
         self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026:\n\n🏠 3 sales, median £500,000\n'
-                                     '📅 Same months of 2025: 2 sales, median £575,000\n\n'
-                                     '🏢 Flats: 2, median £450,000\n🏡 Houses: 1, median £800,000')
+                                     '📉 Down 13 percent on 2025’s £575,000 (2 sales)\n\n'
+                                     '🏢 Flats: 2, median £450,000\n🏡 Houses: 1, median £800,000 (1 terraced)\n'
+                                     '🏗️ New builds: 1')                # 'other' types are not counted
         self.assertEqual((it['for'], it['draw']['flats'], it['draw']['houses']),
                          ('2026-08', (2, 450000), (1, 800000)))
         self.assertIn('Open Government Licence', it['card'][1])
@@ -1047,6 +1050,34 @@ class TestScheduled(unittest.TestCase):
         self.assertEqual(it['card'][0], 'HM Land Registry price paid data')
         self.assertIsNone(bp.property_item(NOW, lambda s, e: None))
         self.assertIsNone(bp.property_item(NOW, lambda s, e: []))
+
+    def property_text(self, sales):
+        return bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
+                                lambda s, e: sales if s.startswith('2026') else [])['text']
+
+    def test_busiest_street_needs_more_than_three_and_no_tie(self):
+        four = [(500000, 'terraced', False, 'Breakspears Road')] * 4
+        self.assertIn('📍 Most sales: Breakspears Road, 4', self.property_text(four))
+        three = [(500000, 'terraced', False, 'Breakspears Road')] * 3
+        self.assertNotIn('Most sales', self.property_text(three))
+        tie = four + [(500000, 'terraced', False, 'Wickham Road')] * 4
+        self.assertNotIn('Most sales', self.property_text(tie))
+
+    def test_no_year_earlier_line_without_sales_then(self):
+        text = self.property_text([(500000, 'flat-maisonette', False, 'X')])
+        self.assertNotIn('percent', text)
+        self.assertIn('🏗️ New builds: none', text)
+
+    def test_a_long_month_drops_street_then_new_builds(self):
+        long = [(500000, k, False, 'Breakspears Road') for k in ('terraced', 'semi-detached', 'detached')] * 2
+        with mock.patch.object(bp, 'POST_LIMIT', 215):
+            text = self.property_text(long)
+        self.assertNotIn('Most sales', text)
+        self.assertIn('New builds', text)
+        with mock.patch.object(bp, 'POST_LIMIT', 190):
+            text = self.property_text(long)
+        self.assertNotIn('New builds', text)
+        self.assertTrue(text.endswith('2 detached)'))
 
     def test_se4_sales_keeps_standard_se4_sales_only(self):
         import json
@@ -1057,9 +1088,11 @@ class TestScheduled(unittest.TestCase):
         out = json.dumps({'results': {'bindings': [
             row('SE4 1AA', 500000, 'terraced', 'standardPricePaidTransaction'),
             row('SE4 1AB', 900000, 'terraced', 'additionalPricePaidTransaction'),
-            row('SE13 5AA', 400000, 'flat-maisonette', 'standardPricePaidTransaction')]}})
+            row('SE13 5AA', 400000, 'flat-maisonette', 'standardPricePaidTransaction'),
+            dict(row('SE4 2BB', 600000, 'flat-maisonette', 'standardPricePaidTransaction'),
+                 nb={'value': 'true'}, st={'value': 'BREAKSPEARS ROAD'})]}})
         got = bp.se4_sales('2026-06-01', '2026-09-01', runner=lambda *a, **k: mock.Mock(stdout=out))
-        self.assertEqual(got, [(500000, 'terraced')])
+        self.assertEqual(got, [(500000, 'terraced', False, ''), (600000, 'flat-maisonette', True, 'Breakspears Road')])
         self.assertIsNone(bp.se4_sales('a', 'b', runner=lambda *a, **k: mock.Mock(stdout='')))
 
     def schedule(self, state, when, held=()):

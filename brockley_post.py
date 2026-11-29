@@ -50,6 +50,7 @@ Usage:
 """
 
 import argparse
+import collections
 from collections import Counter
 import email.utils
 import html
@@ -1290,16 +1291,17 @@ def property_period(today):
 
 
 def se4_sales(start, end, runner=subprocess.run):
-    """[(price, type)] for standard-price sales in SE4 completed in [start,
-    end), or None if the query failed. Lewisham is asked for and SE4 kept
+    """[(price, type, new build, street)] for standard-price sales in SE4
+    completed in [start, end), or None if the query failed. Lewisham is asked for and SE4 kept
     here: a filter on the postcode inside the query timed out."""
     q = ('PREFIX lrppi: <http://landregistry.data.gov.uk/def/ppi/>\n'
          'PREFIX lrcommon: <http://landregistry.data.gov.uk/def/common/>\n'
          'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n'
-         'SELECT ?pc ?p ?type ?cat WHERE {\n'
+         'SELECT ?pc ?p ?type ?cat ?nb ?st WHERE {\n'
          '  ?a lrcommon:district "LEWISHAM" ; lrcommon:postcode ?pc .\n'
          '  ?t lrppi:propertyAddress ?a ; lrppi:pricePaid ?p ; lrppi:transactionDate ?d ;\n'
          '     lrppi:propertyType ?type ; lrppi:transactionCategory ?cat .\n'
+         '  OPTIONAL { ?t lrppi:newBuild ?nb } OPTIONAL { ?a lrcommon:street ?st }\n'
          f'  FILTER(?d >= "{start}"^^xsd:date && ?d < "{end}"^^xsd:date)\n}}')
     try:
         r = runner(['curl', '-s', '-f', '--max-time', '150', '-H', 'Accept: application/sparql-results+json',
@@ -1308,20 +1310,26 @@ def se4_sales(start, end, runner=subprocess.run):
         rows = json.loads(r.stdout)['results']['bindings']
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return None
-    return [(int(b['p']['value']), b['type']['value'].rsplit('/', 1)[-1]) for b in rows
+    return [(int(b['p']['value']), b['type']['value'].rsplit('/', 1)[-1],
+             b.get('nb', {}).get('value') == 'true', b.get('st', {}).get('value', '').title())
+            for b in rows
             if b['pc']['value'].startswith('SE4 ') and b['cat']['value'].endswith('standardPricePaidTransaction')]
 
 
 def summarise(sales):
     """(count, median or None) over flats and houses only."""
     import statistics
-    prices = [p for p, kind in sales if kind == 'flat-maisonette' or kind in HOUSE_TYPES]
+    prices = [x[0] for x in sales if x[1] == 'flat-maisonette' or x[1] in HOUSE_TYPES]
     return len(prices), (int(statistics.median(prices)) if prices else None)
 
 
 # The source, not the place and months again: those are the post's first
 # line and the picture's header, his call 29 November 2026.
 PROPERTY_CARD_TITLE = 'HM Land Registry price paid data'
+# The busiest street is named only with more than this many sales, and only
+# when no other street ties it, his call 29 November 2026.
+PROPERTY_STREET_MIN = 3
+PROPERTY_KIND_WORD = {'terraced': 'terraced', 'semi-detached': 'semi', 'detached': 'detached'}
 
 
 def property_item(now, sales_for=se4_sales):
@@ -1339,19 +1347,37 @@ def property_item(now, sales_for=se4_sales):
         return None
     money = lambda v: f'£{v:,}' if v else 'no sales'
     year0 = int(s0[:4]) if s0[:4] == e0[:4] else int(e0[:4])
+    counted = [x for x in sales if x[1] == 'flat-maisonette' or x[1] in HOUSE_TYPES]
     # One fact a line with an emoji, like the weather post, his ask 29
-    # November 2026 (it was one long sentence).
+    # November 2026 (it was one long sentence). The same day he added the
+    # change on a year earlier, houses by type, new builds and the street
+    # with most sales, shown only when it had more than three (PROPERTY_STREET_MIN).
     lines = [f'Home sales in SE4, {label}:', '', f'🏠 {n} sales, median £{median:,}']
     if n0:
-        lines.append(f'📅 Same months of {year0}: {n0} sales, median £{median0:,}')
+        change = round((median - median0) / median0 * 100)
+        trend = (f'📈 Up {change} percent' if change > 0 else f'📉 Down {-change} percent' if change < 0
+                 else '📈 Unchanged')
+        lines.append(f'{trend} on {year0}’s £{median0:,} ({n0} sales)')
+    kinds = [(k, sum(1 for x in sales if x[1] == k)) for k in HOUSE_TYPES]
+    split = ', '.join(f'{c} {PROPERTY_KIND_WORD[k]}' for k, c in kinds if c)
     lines += ['', f'🏢 Flats: {flats[0]}, median {money(flats[1])}',
-              f'🏡 Houses: {houses[0]}, median {money(houses[1])}']
-    text = '\n'.join(lines)
+              f'🏡 Houses: {houses[0]}, median {money(houses[1])}{f" ({split})" if split and houses[0] else ""}']
+    new_builds = sum(1 for x in counted if len(x) > 2 and x[2])
+    optional = [f'🏗️ New builds: {new_builds if new_builds else "none"}']
+    streets = collections.Counter(x[3] for x in counted if len(x) > 3 and x[3]).most_common()
+    if streets and streets[0][1] > PROPERTY_STREET_MIN and (len(streets) == 1 or streets[1][1] < streets[0][1]):
+        optional.append(f'📍 Most sales: {streets[0][0]}, {streets[0][1]}')
+    # No A.I. marker on this post, so it has the room the tags leave. A long
+    # month drops the street, then the new builds, rather than cut a figure.
+    room = POST_LIMIT - len(' '.join('#' + t for t in SCHEDULED_TAGS)) - 2
+    while optional and len('\n'.join(lines + optional)) > room:
+        optional.pop()
+    text = '\n'.join(lines + optional)
     # The credit only: the figures are in the text and the picture already,
     # his call 29 November 2026.
     desc = (f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
             f'right {now.year}, Open Government Licence v3.0.')
-    return {'kind': 'property', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS,
+    return {'kind': 'property', 'for': key, 'text': fit(text, room), 'tags': SCHEDULED_TAGS,
             'url': PROPERTY_LINK, 'card': (PROPERTY_CARD_TITLE, desc, ''),
             'draw': {'mode': 'property', 'period': label, 'n': n, 'median': median,
                      'flats': flats, 'houses': houses, 'n0': n0, 'median0': median0}}
