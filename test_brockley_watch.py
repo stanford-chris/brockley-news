@@ -51,6 +51,23 @@ class TestWatch(unittest.TestCase):
         self.assertEqual(w.check_cameras(get=lambda url, headers=(): None, key=lambda: 'k')[1],
                          ['cameras: Windy did not answer'])
 
+    def test_cameras_read_every_page(self):
+        urls = []
+        def get(url, headers=()):
+            urls.append(url)
+            off = int(url.split('offset=')[1].split('&')[0])
+            page = [{'webcamId': 1508400000 + i, 'title': 'London: A2'} for i in range(off, min(off + 50, 120))]
+            if off == 100:
+                page[-1] = {'webcamId': 1649436182, 'title': 'Ministry Way Weather'}
+            return {'total': 120, 'webcams': page}
+        found, failed = w.check_cameras(get=get, key=lambda: 'k')
+        self.assertEqual(([f['key'] for f in found], failed, len(urls)), (['camera:1649436182'], [], 3))
+
+    def test_cameras_a_failed_page_is_not_checked(self):
+        pages = iter([{'total': 120, 'webcams': [{'webcamId': 1, 'title': 'x'}] * 50}, None])
+        found, failed = w.check_cameras(get=lambda url, headers=(): next(pages), key=lambda: 'k')
+        self.assertEqual((found, failed), ([], ['cameras: Windy did not answer']))
+
     def run_main(self, state, outlets_result, cameras_result, tmp):
         sent = []
         path = tmp / 'watch_state.json'

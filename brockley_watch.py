@@ -128,12 +128,24 @@ def check_cameras(get=get_json, key=windy_key):
     if not k:
         return [], [f'cameras: no Windy API key in the Keychain ({KEYCHAIN})']
     lat, lon = CENTRE
-    d = get(f'{WINDY}?nearby={lat},{lon},{RADIUS_KM}&limit=50&include=categories,location,urls',
-            headers=(f'x-windy-api-key: {k}',))
-    if d is None or 'webcams' not in d:
-        return [], ['cameras: Windy did not answer']
+    # Windy pages 50 at a time, nearest first. On 29 November 2026 it listed
+    # 239 cameras within 7 km and the first 50 were all TfL's, so reading one
+    # page never reached Ministry Way. The free key's offset stops at 1000.
+    cams, offset, total = [], 0, None
+    while offset <= 1000 and (total is None or offset < total):
+        d = get(f'{WINDY}?nearby={lat},{lon},{RADIUS_KM}&limit=50&offset={offset}'
+                '&include=categories,location,urls', headers=(f'x-windy-api-key: {k}',))
+        if d is None or 'webcams' not in d:
+            return [], ['cameras: Windy did not answer']
+        cams += d['webcams']
+        total = d.get('total', len(cams))
+        if not d['webcams']:
+            break
+        offset += 50
+    if total > len(cams):
+        return [], [f'cameras: Windy listed {total} but only {len(cams)} could be read']
     found = []
-    for cam in d['webcams']:
+    for cam in cams:
         if is_traffic(cam):
             continue
         loc = cam.get('location') or {}
