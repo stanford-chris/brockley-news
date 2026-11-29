@@ -1089,10 +1089,11 @@ def card_image(item, image_url, fetcher=fetch, renderer=None):
     news, a drawn card for food premises."""
     if item['kind'] in ('news',) + PHOTO_CARD:
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost') + TEMPLATED_CARD and item['kind'] != 'property':
+    drawn = ('property', 'fixmystreet')
+    if item['kind'] in ('weather', 'repost') + TEMPLATED_CARD and item['kind'] not in drawn:
         return None
     import brockley_card
-    draw = item['draw'] if item['kind'] == 'property' else card_info(item)
+    draw = item['draw'] if item['kind'] in drawn else card_info(item)
     return (renderer or brockley_card.render)(draw)
 
 
@@ -2318,7 +2319,10 @@ def fixmystreet_item(state, key, now):
         text = '\n\n'.join([head, '\n'.join(kind_lines), '\n'.join(ward_lines)])
         if len(text) <= POST_LIMIT - TAG_LIMIT:
             break
-    return {'kind': 'fixmystreet', 'for': key, 'ids': [r['id'] for r in pending], 'text': fit(text),
+    top_ward = max(FMS_WARDS, key=lambda w: wards[w])
+    draw = {'mode': 'fixmystreet', 'n': n, 'kinds': [(k, c) for k, c in kinds if k != 'Other'][:3],
+            'ward': (top_ward, wards[top_ward])}
+    return {'kind': 'fixmystreet', 'for': key, 'ids': [r['id'] for r in pending], 'text': fit(text), 'draw': draw,
             'tags': ['Brockley', 'Lewisham'], 'url': FMS_LINK,
             'card': ('FixMyStreet: Lewisham', 'Problems reported to Lewisham Council through FixMyStreet.', '')}
 
@@ -2355,15 +2359,15 @@ def inaturalist_item(state, key, now, fetcher=fetch):
         name = f'{common[:1].upper()}{common[1:]} ({sci})' if common else sci
         try:
             seen = datetime.strptime(o['observed_on'], '%Y-%m-%d')
-            when = f', {seen.day} {seen:%B}'
+            when = f'on {seen.day} {seen:%B}'
         except (KeyError, TypeError, ValueError):
-            when = ''
+            when = 'this week'
         user = (o.get('user') or {}).get('login', '')
         # iNaturalist's own line for CC BY ("(c) jamie-aa, some rights
         # reserved (CC BY)"); for CC0 it says only "no rights reserved".
         attribution = (photo.get('attribution') or '') if photo['license_code'] == 'cc-by' else f'by {user} (CC0)'
         emoji = INAT_EMOJI.get(taxon.get('iconic_taxon_name'), '🔎')
-        text = f'{emoji} Spotted near Brockley this week: {name}{when}\n\nPhoto {attribution}, via iNaturalist'
+        text = f'{emoji} Spotted near Brockley {when}: {name}\n\nPhoto {attribution}, via iNaturalist'
         return {'kind': 'inaturalist', 'for': key, 'pick': o['id'], 'taxon': taxon.get('id'), 'text': fit(text),
                 'tags': ['Brockley', 'nature'], 'url': INAT_LINK.format(o['id']),
                 'card': (name, f'Observed by {user} on iNaturalist. Photo {attribution}.'.replace(' by  on', ' on'),
@@ -2402,9 +2406,26 @@ def geograph_pool(fetcher=fetch, sleep=time.sleep):
                 continue
             if m and km_from_brockley(lat, lon) <= GEOGRAPH_KM:
                 title = (it.findtext('r:title', namespaces=GEOGRAPH_NS) or '').split(' : ', 1)[-1].strip()
-                pool[int(m.group(1))] = {'id': int(m.group(1)), 'url': link, 'title': title,
+                pool[int(m.group(1))] = {'id': int(m.group(1)), 'url': link, 'title': title, 'lat': lat, 'lon': lon,
                                          'by': (it.findtext('dc:creator', namespaces=GEOGRAPH_NS) or '').strip()}
     return pool
+
+
+# Where a photo is, his call 29 November 2026: the 1.5 km circle reaches
+# past SE4 (Goldsmiths is SE14, though inside Brockley ward), so each post
+# names the postcode district and ward from postcodes.io (free, no key, ONS
+# data under OGL). Geograph's own "near to" place is coarser: it put
+# Goldsmiths "near Deptford".
+POSTCODES_API = 'https://api.postcodes.io/postcodes?lon={}&lat={}&radius=1000&limit=1'
+
+
+def where_is(lat, lon, fetcher=fetch):
+    """'SE14, Brockley ward' for a point, or '' when the lookup fails."""
+    try:
+        r = json.loads(fetcher(POSTCODES_API.format(lon, lat)))['result'][0]
+        return f'{r["postcode"].split()[0]}, {r["admin_ward"]} ward'
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        return ''
 
 
 def geograph_page(page):
@@ -2431,8 +2452,10 @@ def geograph_item(state, key, now, fetcher=fetch, sleep=time.sleep):
             continue
         version = re.search(r'/by-sa/([\d.]+)', licence).group(1)
         when = f', {taken}' if taken else ''
-        text = f'📷 {photo["title"]}{when}\n\nPhoto © {photo["by"]}, CC BY-SA {version}, via Geograph'
-        return {'kind': 'geograph', 'for': key, 'pick': pid, 'text': fit(text), 'tags': ['Brockley'],
+        place = where_is(photo['lat'], photo['lon'], fetcher) if 'lat' in photo else ''
+        text = (f'📷 {photo["title"]}{when}' + (f'\n📍 {place}' if place else '')
+                + f'\n\nPhoto © {photo["by"]}, CC BY-SA {version}, via Geograph')
+        return {'kind': 'geograph', 'for': key, 'pick': pid, 'text': fit(text), 'tags': ['Brockley', 'history'],
                 'url': photo['url'],
                 'card': (photo['title'], f'Photographed {taken or "for Geograph"} by {photo["by"]}. '
                          f'Licensed CC BY-SA {version}.', image)}

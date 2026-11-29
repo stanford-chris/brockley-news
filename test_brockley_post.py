@@ -1796,6 +1796,16 @@ class TestFixMyStreet(unittest.TestCase):
         self.assertEqual(([r['id'] for r in state['fms_pending']], state['fixmystreet_for']), (['late'], '2026-11-28'))
         self.assertEqual(bp.fixmystreet_item({'fms_pending': []}, 'k', NOW), {'empty': True})
 
+    def test_digest_draws_a_card(self):
+        pending = ([{'id': str(i), 'ward': 'Crofton Park', 'kind': 'Fly-tipping'} for i in range(3)]
+                   + [{'id': 'L', 'ward': 'Ladywell', 'kind': 'Litter'}, {'id': 'O', 'ward': 'Brockley', 'kind': 'Other'}])
+        item = bp.fixmystreet_item({'fms_pending': pending}, 'k', NOW)
+        self.assertEqual(item['draw'], {'mode': 'fixmystreet', 'n': 5, 'kinds': [('Fly-tipping', 3), ('Litter', 1)],
+                                        'ward': ('Crofton Park', 3)})
+        drew = []
+        bp.card_image(item, '', renderer=lambda info: drew.append(info) or b'png')
+        self.assertEqual(drew, [item['draw']])
+
     def test_every_kind_has_an_emoji_and_a_long_digest_folds_into_other(self):
         self.assertEqual({n for _, n in bp.FMS_KINDS} | {'Other'}, set(bp.FMS_EMOJI))
         names = ['Abandoned vehicles', 'Street cleaning', 'Street lights', 'Fly-tipping', 'Pavements', 'Graffiti']
@@ -1847,7 +1857,7 @@ class TestINaturalist(unittest.TestCase):
         item = self.run_item([self.obs(1, 10, licence='cc-by-nc'), self.obs(2, 11, obscured=True),
                               self.obs(3, 12, geoprivacy='private'), self.obs(4, 13)])
         self.assertEqual(item['pick'], 4)
-        self.assertEqual(item['text'], "🌿 Spotted near Brockley this week: Old man's beard (Clematis vitalba), 27 November"
+        self.assertEqual(item['text'], "🌿 Spotted near Brockley on 27 November: Old man's beard (Clematis vitalba)"
                                        '\n\nPhoto (c) jamie-aa, some rights reserved (CC BY), via iNaturalist')
         self.assertEqual(item['card'][2], 'https://static.inaturalist.org/photos/1/medium.jpg')
         self.assertEqual(item['url'], 'https://www.inaturalist.org/observations/4')
@@ -1889,7 +1899,11 @@ def geo_page(licence='http://creativecommons.org/licenses/by-sa/2.0/', image=Tru
 
 class TestGeograph(unittest.TestCase):
     def fetcher(self, pages):
-        return lambda url, binary=False: pages.get(url, GEO_RSS.encode('latin-1') if 'syndicator' in url else None)
+        def get(url, binary=False):
+            if 'postcodes.io' in url:
+                return '{"status":200,"result":[{"postcode":"SE4 1UT","admin_ward":"Brockley"}]}'
+            return pages.get(url, GEO_RSS.encode('latin-1') if 'syndicator' in url else None)
+        return get
 
     def test_pool_is_near_and_earliest_unposted_is_picked(self):
         pages = {'https://www.geograph.org.uk/photo/100': geo_page(image=False),
@@ -1898,7 +1912,9 @@ class TestGeograph(unittest.TestCase):
         item = bp.geograph_item({}, '2026-12-02', NOW, fetcher=self.fetcher(pages), sleep=sleeps.append)
         self.assertEqual(len(sleeps), len(bp.GEOGRAPH_SQUARES) - 1)
         self.assertEqual(item['pick'], 200)            # 100 has no picture; 50 is too far
-        self.assertEqual(item['text'], '📷 Brockley station, 11 March 2011\n\nPhoto © Derek Harper, CC BY-SA 2.0, via Geograph')
+        self.assertEqual(item['text'], '📷 Brockley station, 11 March 2011\n📍 SE4, Brockley ward'
+                                       '\n\nPhoto © Derek Harper, CC BY-SA 2.0, via Geograph')
+        self.assertEqual(item['tags'], ['Brockley', 'history'])
         self.assertEqual(item['card'][2], 'https://t0.geograph.org.uk/stamped/1.jpg')
 
     def test_other_licence_and_posted_skipped(self):
@@ -1907,6 +1923,10 @@ class TestGeograph(unittest.TestCase):
         item = bp.geograph_item({'geograph_done': [200]}, 'k', NOW, fetcher=self.fetcher(pages), sleep=lambda s: None)
         self.assertEqual(item, {'empty': True})
         self.assertIsNone(bp.geograph_item({}, 'k', NOW, fetcher=lambda url, binary=False: None, sleep=lambda s: None))
+
+    def test_no_place_line_when_the_lookup_fails(self):
+        self.assertEqual(bp.where_is(51.46, -0.03, fetcher=lambda url: None), '')
+        self.assertEqual(bp.where_is(51.46, -0.03, fetcher=lambda url: '{"status":200,"result":null}'), '')
 
     def test_date_taken_as_given(self):
         for dd, want in (('Friday, 11 March, 2011 &nbsp;', '11 March 2011'), ('September 2003 &nbsp;', 'September 2003'),

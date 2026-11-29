@@ -96,9 +96,29 @@ def property_html(info):
             f'</body></html>')
 
 
+def fixmystreet_html(info):
+    """info: {n, kinds: [(name, count)] up to three, ward: (name, count)}.
+    His call 29 November 2026: the weekly count gets a drawn card too."""
+    e = html.escape
+    # One line: a third row ran into the plate. Gill Sans sets its middle dot
+    # off-centre, so the gap after it is widened to match the gap before.
+    rows = '<span style="margin:0 .25em 0 -.1em"> ·</span> '.join(f'{e(k)} {c}' for k, c in info['kinds'])
+    w, wc = info['ward']
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}{EXTRA_CSS}</style></head><body>'
+            f'<div class="tag">FIXMYSTREET · THIS WEEK</div>'
+            f'<div class="big">{info["n"]}</div>'
+            f'<div class="sub">problem{"s" if info["n"] != 1 else ""} reported in the four SE4 wards</div>'
+            f'<div class="rows">{rows}</div>'
+            f'<div class="plate"><div><span>SE4</span></div></div>'
+            f'<div class="side">Most reported in<br><b>{e(w)} ward: {wc}</b></div>'
+            f'</body></html>')
+
+
 def page_for(info):
     if info['mode'] == 'property':
         return property_html(info)
+    if info['mode'] == 'fixmystreet':
+        return fixmystreet_html(info)
     return card_html(info)
 
 
