@@ -1242,8 +1242,9 @@ def weather_item(now, fetcher=fetch):
     except (TypeError, ValueError, KeyError, IndexError):
         return None
     # His calls, 29 November 2026: a comma after the weekday, temperature
-    # first, the sky and the chance of rain on consecutive lines, "m.p.h.".
-    text = (f'{day:%A}, {day.day} {day:%B}, Brockley\n\n'
+    # first, the sky and the chance of rain on consecutive lines, "m.p.h.",
+    # and no "Brockley" after the date (the name and #Brockley carry it).
+    text = (f'{day:%A}, {day.day} {day:%B}\n\n'
             f'🌡️ High {hi}°C, low {lo}°C\n'
             f'{weather_emoji(code)} {WMO.get(code, "Mixed weather")}\n'
             f'☔ {rain}% chance of rain\n'
