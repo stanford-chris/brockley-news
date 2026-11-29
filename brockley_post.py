@@ -2045,8 +2045,10 @@ def add_met_warnings(state, queue, now, held, fetcher=fetch):
 # station). The index runs 1 to 10 in four bands, Low, Moderate, High and Very
 # High; the worst pollutant sets it. A post goes out when the band rises to
 # Moderate or worse past the last one announced, and one "back to Low" once it
-# has read Low for AIR_CLEAR_HOURS, so an index that flickers between 3 and 4
-# does not post every hour. A fall from High to Moderate posts nothing. The
+# has read Low for AIR_CLEAR_HOURS (24), so an index that flickers between 3
+# and 4 does not post every hour, and ozone falling overnight does not end a
+# summer spell. HP1's daily index, 29 November 2025 to 28 November 2026: 50
+# days Moderate or worse in 18 spells, 45 of them ozone, mostly April to August. A fall from High to Moderate posts nothing. The
 # text is templated from the data, so it skips the review and posting hours,
 # like the weather warnings. The first check records the band and posts
 # nothing. London Air's API terms are the Open Government Licence v2.0
@@ -2055,7 +2057,7 @@ AIR_API = 'https://api.erg.ic.ac.uk/AirQuality/Hourly/MonitoringIndex/SiteCode=H
 AIR_LINK = 'https://www.londonair.org.uk/london/asp/publicdetails.asp?site=HP1'
 AIR_BANDS = ('Low', 'Moderate', 'High', 'Very High')
 AIR_EMOJI = {'Moderate': '🟠', 'High': '🔴', 'Very High': '🟣'}
-AIR_CLEAR_HOURS = 3
+AIR_CLEAR_HOURS = 24             # his call 29 November 2026: a multi-day ozone spell is one alert
 AIR_STALE_HOURS = 6              # a bulletin older than this is not read
 
 

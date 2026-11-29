@@ -1230,21 +1230,29 @@ class TestAir(unittest.TestCase):
         self.assertEqual(state['air']['band'], 'High')
 
     def test_back_to_low_waits_and_a_flicker_resets(self):
+        def at(t, species):                   # a bulletin an hour before the run, as London writes it
+            return self.reading(*species, bulletin=(t - timedelta(hours=1)).astimezone(bp.LONDON)
+                                .strftime('%Y-%m-%d %H:%M:%S'))
         state = {'air': {'band': 'Moderate', 'low_since': None}}
-        self.assertEqual(self.run_air(state, self.reading(*self.LOW)), [])
+        self.assertEqual(self.run_air(state, at(NOW, self.LOW)), [])
         self.assertEqual(state['air']['low_since'], NOW.isoformat())
         later = NOW + timedelta(hours=1)
-        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE, bulletin='2026-11-28 12:00:00'), later), [])
+        self.assertEqual(self.run_air(state, at(later, self.MODERATE), later), [])
         self.assertIsNone(state['air']['low_since'])
         t = NOW + timedelta(hours=2)
-        self.assertEqual(self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 13:00:00'), t), [])
+        self.assertEqual(self.run_air(state, at(t, self.LOW), t), [])
+        almost = t + timedelta(hours=bp.AIR_CLEAR_HOURS - 1)
+        self.assertEqual(self.run_air(state, at(almost, self.LOW), almost), [])
         t2 = t + timedelta(hours=bp.AIR_CLEAR_HOURS)
-        q = self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 16:00:00'), t2)
+        q = self.run_air(state, at(t2, self.LOW), t2)
         self.assertEqual(q[0]['text'], '✅ Air pollution at Honor Oak Park is back to Low.\n\nLondon Air')
         bp.mark_posted(state, q[0], t2)
         self.assertEqual(state['air'], {'band': 'Low', 'low_since': None})
-        self.assertEqual(self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 17:00:00'),
-                                      t2 + timedelta(hours=1)), [])
+        t3 = t2 + timedelta(hours=1)
+        self.assertEqual(self.run_air(state, at(t3, self.LOW), t3), [])
+
+    def test_a_spell_waits_a_full_day(self):
+        self.assertEqual(bp.AIR_CLEAR_HOURS, 24)
 
     def test_low_when_nothing_announced_posts_nothing(self):
         state = {'air': {'band': 'Low', 'low_since': None}}
