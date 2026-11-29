@@ -989,8 +989,8 @@ class TestScheduled(unittest.TestCase):
     def test_weather_item(self):
         import json
         it = bp.weather_item(NOW, lambda url: json.dumps(self.WEATHER))
-        self.assertEqual(it['text'], 'Monday 30 November, Brockley\n\n🌧️ Rain\n🌡️ High 11°C, low 5°C\n'
-                                     '☔ 100% chance of rain\n🍃 Wind up to 14 mph\n\n'
+        self.assertEqual(it['text'], 'Monday, 30 November, Brockley\n\n🌡️ High 11°C, low 5°C\n🌧️ Rain\n'
+                                     '☔ 100% chance of rain\n🍃 Wind up to 14 m.p.h.\n\n'
                                      '🌅 Sunrise 7:41 a.m.\n🌇 Sunset 3:56 p.m.')
         self.assertEqual((it['for'], it['tags'], it['url']), ('2026-11-30', ['Brockley', 'Lewisham'], None))
         self.assertTrue(bp.post_text(it).build_text().endswith('3:56 p.m.\n\n#Brockley #Lewisham'))

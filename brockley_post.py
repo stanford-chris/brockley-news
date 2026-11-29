@@ -1216,7 +1216,7 @@ def long_day(d):
 
 # Weather is a text post with no card, his call 28 November 2026, in the
 # shape of Seoul Sky's posts: one emoji line per value, grouped by blank
-# lines. Dates day first (a British account); °C only; wind in mph.
+# lines. Dates day first (a British account); °C only; wind in m.p.h.
 WEATHER_EMOJI = {0: '☀️', 1: '🌤️', 2: '⛅', 3: '☁️', 45: '🌫️', 48: '🌫️', 80: '🌦️', 81: '🌦️',
                  82: '🌦️', 95: '⛈️', 96: '⛈️', 99: '⛈️'}
 
@@ -1241,11 +1241,13 @@ def weather_item(now, fetcher=fetch):
         sunrise, sunset = clock(daily['sunrise'][0]), clock(daily['sunset'][0])
     except (TypeError, ValueError, KeyError, IndexError):
         return None
-    text = (f'{long_day(day)}, Brockley\n\n'
-            f'{weather_emoji(code)} {WMO.get(code, "Mixed weather")}\n'
+    # His calls, 29 November 2026: a comma after the weekday, temperature
+    # first, the sky and the chance of rain on consecutive lines, "m.p.h.".
+    text = (f'{day:%A}, {day.day} {day:%B}, Brockley\n\n'
             f'🌡️ High {hi}°C, low {lo}°C\n'
+            f'{weather_emoji(code)} {WMO.get(code, "Mixed weather")}\n'
             f'☔ {rain}% chance of rain\n'
-            f'🍃 Wind up to {wind} mph\n\n'
+            f'🍃 Wind up to {wind} m.p.h.\n\n'
             f'🌅 Sunrise {sunrise}\n'
             f'🌇 Sunset {sunset}')
     return {'kind': 'weather', 'for': daily['time'][0], 'text': fit(text), 'tags': SCHEDULED_TAGS,
