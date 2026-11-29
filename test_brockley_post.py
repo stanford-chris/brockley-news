@@ -36,7 +36,7 @@ def sources_off():
 
 SOURCES_OFF = ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
                'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies',
-               'add_southern', 'add_thames')
+               'add_southern', 'add_thames', 'add_buses')
 
 
 LETTER = bp.FEEDS[0][1]
@@ -2157,6 +2157,56 @@ class TestThames(unittest.TestCase):
         state = {'thames': {'A': 'Not discharging'}}
         self.assertEqual(self.run_t(state, pages=lambda url: json.dumps({'items': full}) if url.endswith('=0') else None), [])
         self.assertEqual(state['thames'], {'A': 'Not discharging'})
+
+
+def bus_status(*rows):
+    return json.dumps([{'name': name, 'lineStatuses': [{'statusSeverity': sev, 'reason': reason}]}
+                       for name, sev, reason in rows])
+
+
+PECKHAM = 'RYE LANE: ROUTES 12,36,171,343 are on diversion due to a collision blocking Rye Lane.'
+LOCAL = 'BROCKLEY ROAD: Routes 171 and 172 are diverted due to roadworks at Brockley Cross.'
+
+
+class TestBuses(unittest.TestCase):
+    def run_b(self, state, status):
+        queue = []
+        bp.add_buses(state, queue, NOW, set(), fetcher=lambda url, headers=(): status)
+        return queue
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_b(state, bus_status(('171', 6, LOCAL))), [])
+        self.assertEqual(state['buses'], [bp.bus_key(LOCAL)])
+
+    def test_only_local_disruptions_post_once_per_notice(self):
+        state = {'buses': []}
+        q = self.run_b(state, bus_status(('171', 6, PECKHAM), ('343', 6, PECKHAM),
+                                          ('172', 6, LOCAL), ('171', 6, LOCAL), ('N171', 6, LOCAL),
+                                          ('122', 10, '')))
+        self.assertEqual(len(q), 1)
+        self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171\n\nBROCKLEY ROAD: Routes 171'))
+        self.assertTrue(q[0]['text'].endswith('Powered by TfL Open Data'))
+        self.assertEqual(bp.card_fields(q[0])[0], 'Bus status')
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(self.run_b(state, bus_status(('171', 6, LOCAL))), [])
+
+    def test_a_road_near_brockley_counts(self):
+        q = self.run_b({'buses': []}, bus_status(('484', 6, 'Route 484 diverted away from Endwell Road.')))
+        self.assertTrue(q[0]['text'].startswith('🚌 Bus 484'))
+
+    def test_ended_forgotten_and_unreadable_changes_nothing(self):
+        state = {'buses': ['old']}
+        self.run_b(state, bus_status(('171', 10, '')))
+        self.assertEqual(state['buses'], [])
+        state = {'buses': ['x']}
+        self.assertEqual(self.run_b(state, 'not json'), [])
+        self.assertEqual(state['buses'], ['x'])
+
+    def test_urgent_and_review_id(self):
+        it = self.run_b({'buses': []}, bus_status(('171', 6, LOCAL)))[0]
+        self.assertIn('buses', bp.URGENT_KINDS)
+        self.assertEqual(rv.item_id(it), f'buses:{bp.bus_key(LOCAL)}')
 
 if __name__ == '__main__':
     unittest.main()

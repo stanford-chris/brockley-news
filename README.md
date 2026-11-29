@@ -15,6 +15,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
 | Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
+| Bus disruptions | When one near Brockley appears | TfL's notice for routes 122, 171, 172, 343, 484, N171 and N343, when it names the area or a road they use nearby |
 | Southern trains | When a disruption on Brockley's route appears | National Rail's one-line summary of a Southern disruption naming a station between London Bridge and West Croydon |
 | Thames Water spills | When an overflow starts or stops discharging (off until registered) | Storm overflows on the Ravensbourne and the Quaggy |
 | Road works | When they appear | TfL main-road works within 1.5 km of Brockley station with closures or more than minimal impact |
@@ -30,7 +31,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings whose area covers Brockley |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts, Southern disruptions, Thames Water spills and air pollution alerts are the exception: they go out at once, at any hour. The daily weather is the other exception: it goes out at 5:30 a.m. London. The job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the two lands on 5:30 London in winter and in British summer time.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts (trains, buses, road works), Southern disruptions, Thames Water spills and air pollution alerts are the exception: they go out at once, at any hour. The daily weather is the other exception: it goes out at 5:30 a.m. London. The job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the two lands on 5:30 London in winter and in British summer time.
 
 ### News
 
@@ -68,6 +69,10 @@ From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open
 ### Windrush line and road works
 
 From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, and a disruption held until morning is late, so they skip the first-week review and posting hours. The first check of each records what is in force and posts nothing.
+
+### Buses
+
+The routes with stops within 600 m of Brockley station (`BUS_ROUTES`), from TfL's status API. TfL's notice covers a route's whole length (on 29 November 2026 the 171 and 343 were diverted in Peckham), so a notice counts only when it names the area (`PLACES`) or a road the routes use near Brockley (`BUS_ROADS`, from their TfL stop names within 1.5 km, New Cross left out). One post per notice, naming the routes it affects, keyed on the notice's text; TfL rewording a notice posts it again. Nothing when it clears. TfL's words with its credit, so it skips the review and posting hours. The first check records what is in force and posts nothing.
 
 ### Southern trains
 

@@ -148,7 +148,7 @@ def mail(drafts, previews, send=subprocess.run, log=print):
                 'property': 'Monthly home sales', 'repost': f'Repost from {item.get("name", "Calico Libraries")}',
                 'flood': 'Flood warning', 'metwarning': 'Met Office weather warning', 'planning': 'Weekly planning digest',
                 'windrush': 'Windrush line status', 'roadworks': 'Road works', 'police': 'Brockley ward police', 'air': 'Air pollution at Honor Oak Park',
-                'southern': 'Southern trains', 'thames': 'Thames Water storm overflow',
+                'southern': 'Southern trains', 'thames': 'Thames Water storm overflow', 'buses': 'Bus disruption',
                 'fixmystreet': 'Weekly FixMyStreet count', 'inaturalist': 'Weekly iNaturalist sighting',
                 'geograph': 'Weekly Geograph photo'}[item['kind']]
         text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item.get("url") or "(no link)"}', '']

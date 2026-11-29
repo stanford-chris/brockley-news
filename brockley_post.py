@@ -919,6 +919,8 @@ def mark_posted(state, item, now):
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
+    elif item['kind'] == 'buses':
+        state['buses'] = sorted(set(state.get('buses', [])) | {item['for']})
     elif item['kind'] == 'southern':
         state['southern'] = sorted(set(state.get('southern', [])) | {item['for']})
     elif item['kind'] == 'thames':
@@ -1021,11 +1023,11 @@ def login(retries=4, client_class=None, password_for=None, session_path=None):
 # with a link belongs in one of them: 'air' was missed on 29 November 2026 and
 # would have crashed at its first post (TestCardKinds).
 TEMPLATED_CARD = ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police', 'air',
-                  'fixmystreet', 'southern', 'thames')
+                  'fixmystreet', 'southern', 'thames', 'buses')
 PHOTO_CARD = ('inaturalist', 'geograph')
 # Kinds identified by their 'for' key in review ids and rejections.
 KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks',
-               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph', 'southern', 'thames')
+               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph', 'southern', 'thames', 'buses')
 
 
 def card_fields(item, fetcher=fetch):
@@ -1791,6 +1793,66 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)
 
 
+# -- buses -----------------------------------------------------------------------
+# His pick, 29 November 2026. The routes with stops within 600 m of Brockley
+# station (TfL StopPoint search that day). TfL's status text covers a route's
+# whole length ("RYE LANE: ROUTES 12,36,...,171,... are on diversion due to a
+# collision blocking Rye Lane", Peckham, that morning), so a disruption counts
+# only when its text names the area or a road the routes run along near
+# Brockley: BUS_ROADS, taken from each route's TfL stop names within 1.5 km of
+# the station, New Cross left out. One post per disruption text, naming which
+# of these routes it affects, keyed on the text, so routes sharing one notice
+# post once; TfL rewording a notice posts it again. Nothing when it clears.
+# TfL's words, so it skips the review and posting hours like the Windrush line.
+# The first check records what is in force and posts nothing.
+BUS_ROUTES = ('122', '171', '172', '343', '484', 'N171', 'N343')
+BUS_API = 'https://api.tfl.gov.uk/Line/' + ','.join(r.lower() for r in BUS_ROUTES) + '/Status'
+BUS_LINK = 'https://tfl.gov.uk/bus/status/'
+BUS_ROADS = ('Adelaide Avenue', 'Braxfield Road', 'Dalrymple Road', 'Beecroft Road', 'Wickham Road',
+             'Millmark Grove', 'Vesta Road', 'St Donatts Road', 'Shardeloes Road', 'Lewisham Way',
+             'Merttins Road', 'St Norbert Road', 'Turnham Road', 'Brockill Crescent', 'St Asaph Road',
+             'Drakefell Road', 'Endwell Road', 'Tyrwhitt Road', 'Breakspears Road', 'Montague Avenue',
+             'Brookbank Road', 'Algernon Road', 'Prendergast')
+BUS_RE = re.compile(r'\b(?:' + '|'.join(re.escape(p) for p in PLACES + BUS_ROADS) + r')\b', re.I)
+
+
+def bus_key(reason):
+    import hashlib
+    return hashlib.sha1(' '.join(reason.lower().split()).encode()).hexdigest()[:12]
+
+
+def add_buses(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each new bus disruption near Brockley on its routes."""
+    try:
+        lines = json.loads(fetcher(BUS_API))
+        found = {}
+        for line in lines:
+            for st in line['lineStatuses']:
+                reason = ' '.join((st.get('reason') or '').split())
+                if st.get('statusSeverity') == 10 or not reason:
+                    continue
+                found.setdefault(reason, []).append(line['name'])
+    except (TypeError, ValueError, KeyError):
+        print('bus status unreadable')
+        return
+    current = {bus_key(r): (r, routes) for r, routes in found.items() if BUS_RE.search(r)}
+    if 'buses' not in state:
+        state['buses'] = sorted(current)
+        print(f'buses: first check, recorded {len(current)} disruptions near Brockley, posting nothing')
+        return
+    posted = state['buses']
+    for key in [k for k in posted if k not in current]:
+        posted.remove(key)                                      # that one has ended
+    for key, (reason, routes) in current.items():
+        if key in posted or f'buses:{key}' in held:
+            continue
+        routes = sorted(set(routes), key=lambda r: (r.startswith('N'), len(r), r))
+        head = f"🚌 Bus{'es' if len(routes) > 1 else ''} {', '.join(routes)}"
+        queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': BUS_LINK,
+                         'text': tfl_text(head, reason),
+                         'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
+
+
 # -- Southern trains -------------------------------------------------------------
 # His pick, 29 November 2026. Brockley is served by Southern as well as the
 # Windrush line (TfL's StopPoint 910GBROCKLY lists both). TfL's Unified API
@@ -2171,7 +2233,7 @@ MET_POINT = BROCKLEY_STATION
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
 MET_CREDIT = 'Met Office Weather Warnings'
-URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air', 'southern', 'thames')
+URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air', 'southern', 'thames', 'buses')
 _ATOM = '{http://www.w3.org/2005/Atom}'
 
 
@@ -2778,6 +2840,7 @@ def main():
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
         add_southern(state, queue, now, held)
+        add_buses(state, queue, now, held)
         add_thames(state, queue, now, held)
         add_roadworks(state, queue, now, held)
         add_police(state, queue, now, held)
