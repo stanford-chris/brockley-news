@@ -35,7 +35,8 @@ def sources_off():
 
 
 SOURCES_OFF = ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
-               'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies')
+               'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies',
+               'add_southern', 'add_thames')
 
 
 LETTER = bp.FEEDS[0][1]
@@ -2025,6 +2026,137 @@ class TestDryRun(unittest.TestCase):
             self.assertEqual(bp.main(), 0)
             save.assert_not_called()
 
+
+SOUTHERN_STATUS = json.dumps([{'lineStatuses': [
+    {'statusSeverity': 9, 'reason': 'https://www.nationalrail.co.uk/service-disruptions/forest-hill-20261201/'},
+    {'statusSeverity': 9, 'reason': 'https://www.nationalrail.co.uk/service-disruptions/horsham-20261201/'}]}])
+NR_PAGE = ('<html><head><meta property="og:title" content="Incident: {place} | National Rail"></head>'
+           '<body><h1 class="x">{summary}</h1></body></html>')
+
+
+def nr_fetcher(status=SOUTHERN_STATUS, pages=None):
+    pages = pages if pages is not None else {
+        'forest-hill-20261201': NR_PAGE.format(place='Forest Hill',
+                                               summary='Disruption between London Bridge and Norwood Junction expected until 18:00'),
+        'horsham-20261201': NR_PAGE.format(place='Horsham', summary='Disruption between Horsham and Three Bridges')}
+    def f(url, headers=()):
+        if url == bp.SOUTHERN_API:
+            return status
+        for slug, page in pages.items():
+            if slug in url:
+                return page
+        return None
+    return f
+
+
+class TestSouthern(unittest.TestCase):
+    def run_s(self, state, **kw):
+        queue = []
+        bp.add_southern(state, queue, NOW, set(), fetcher=nr_fetcher(**kw))
+        return queue
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_s(state), [])
+        self.assertEqual(sorted(state['southern']), ['forest-hill-20261201', 'horsham-20261201'])
+
+    def test_only_brockley_route_disruptions_post(self):
+        state = {'southern': []}
+        q = self.run_s(state)
+        self.assertEqual([i['for'] for i in q], ['forest-hill-20261201'])
+        self.assertEqual(q[0]['text'], '🚆 Southern: Disruption between London Bridge and Norwood Junction '
+                                       'expected until 18:00.\n\nNational Rail Enquiries')
+        self.assertEqual(q[0]['url'], 'https://www.nationalrail.co.uk/disruptions/forest-hill-20261201/')
+        self.assertEqual(bp.card_fields(q[0])[0], 'Southern: Forest Hill')
+        self.assertIn('horsham-20261201', state['southern'])          # elsewhere: remembered, never posted
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(self.run_s(state), [])
+
+    def test_unreadable_page_is_tried_again(self):
+        state = {'southern': []}
+        self.assertEqual(self.run_s(state, pages={}), [])
+        self.assertEqual(state['southern'], [])
+        self.assertEqual(len(self.run_s(state)), 1)
+
+    def test_ended_disruption_forgotten_and_status_unreadable_changes_nothing(self):
+        state = {'southern': ['old-20261101']}
+        self.run_s(state, status=json.dumps([{'lineStatuses': [{'statusSeverity': 10}]}]))
+        self.assertEqual(state['southern'], [])
+        state = {'southern': ['x']}
+        self.assertEqual(self.run_s(state, status='not json'), [])
+        self.assertEqual(state['southern'], ['x'])
+
+    def test_urgent_review_id_and_reject(self):
+        it = self.run_s({'southern': []})[0]
+        self.assertIn('southern', bp.URGENT_KINDS)
+        self.assertEqual(rv.item_id(it), 'southern:forest-hill-20261201')
+        state = {'posted': {}}
+        bp.reject_item(state, it, NOW)
+        self.assertEqual(state['southern'], ['forest-hill-20261201'])
+
+
+def outlet(uid, status, river='River Ravensbourne / Deptford Creek', name='Deptford Creek CSO'):
+    return {'uniqueId': uid, 'alertStatus': status, 'receivingWaterCourse': river, 'locationName': name}
+
+
+def thames_fetcher(*outlets, pages=None):
+    def f(url, headers=()):
+        if pages is not None:
+            return pages(url)
+        return json.dumps({'items': list(outlets)})
+    return f
+
+
+class TestThames(unittest.TestCase):
+    def run_t(self, state, *outlets, on=True, pages=None):
+        queue = []
+        bp.add_thames(state, queue, NOW, set(), fetcher=thames_fetcher(*outlets, pages=pages), on=on)
+        return queue
+
+    def test_off_until_registered(self):
+        self.assertFalse(bp.THAMES_ON)
+        state = {}
+        self.assertEqual(self.run_t(state, outlet('A', 'Discharging'), on=None), [])
+        self.assertEqual(state, {})
+
+    def test_first_check_records_only_our_rivers(self):
+        state = {}
+        self.assertEqual(self.run_t(state, outlet('A', 'Discharging'),
+                                    outlet('Q', 'Not discharging', 'Quaggy', 'Well Hall Road Eltham'),
+                                    outlet('T', 'Discharging', 'River Thames', 'Greenwich CSO')), [])
+        self.assertEqual(state['thames'], {'A': 'Discharging', 'Q': 'Not discharging'})
+
+    def test_start_and_stop_post_once_each(self):
+        state = {'thames': {'A': 'Not discharging'}}
+        q = self.run_t(state, outlet('A', 'Discharging'))
+        self.assertEqual(q[0]['text'], '🟤 Sewage spill: Thames Water’s Deptford Creek storm overflow is '
+                                       'discharging into the River Ravensbourne / Deptford Creek now.'
+                                       '\n\nThames Water open data')
+        self.assertEqual(q[0]['url'], bp.THAMES_LICENCE)
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(self.run_t(state, outlet('A', 'Discharging')), [])
+        q = self.run_t(state, outlet('A', 'Not discharging'))
+        self.assertTrue(q[0]['text'].startswith('✅ Thames Water’s Deptford Creek storm overflow has stopped'))
+        self.assertIn('thames', bp.URGENT_KINDS)
+        self.assertIn('written from it', bp.card_fields(q[0])[1])
+
+    def test_offline_and_new_quiet_outlets_post_nothing(self):
+        state = {'thames': {'A': 'Discharging'}}
+        self.assertEqual(self.run_t(state, outlet('A', 'Offline'), outlet('B', 'Not discharging')), [])
+        self.assertEqual(state['thames'], {'A': 'Discharging', 'B': 'Not discharging'})
+
+    def test_pages_are_all_read_and_a_bad_page_changes_nothing(self):
+        full = [outlet(f'X{i}', 'Not discharging', 'River Thames') for i in range(bp.THAMES_PAGE)]
+        seen = []
+
+        def pages(url):
+            seen.append(url)
+            return json.dumps({'items': full if url.endswith('offset=0') else [outlet('A', 'Discharging')]})
+        q = self.run_t({'thames': {'A': 'Not discharging'}}, pages=pages)
+        self.assertEqual((len(seen), len(q)), (2, 1))
+        state = {'thames': {'A': 'Not discharging'}}
+        self.assertEqual(self.run_t(state, pages=lambda url: json.dumps({'items': full}) if url.endswith('=0') else None), [])
+        self.assertEqual(state['thames'], {'A': 'Not discharging'})
 
 if __name__ == '__main__':
     unittest.main()

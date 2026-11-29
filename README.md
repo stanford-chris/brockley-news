@@ -15,6 +15,8 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
 | Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
+| Southern trains | When a disruption on Brockley's route appears | National Rail's one-line summary of a Southern disruption naming a station between London Bridge and West Croydon |
+| Thames Water spills | When an overflow starts or stops discharging (off until registered) | Storm overflows on the Ravensbourne and the Quaggy |
 | Road works | When they appear | TfL main-road works within 1.5 km of Brockley station with closures or more than minimal impact |
 | Ward police | New events and priorities as listed; crime monthly from 9:00 London | For Brockley, Crofton Park, Ladywell and Telegraph Hill wards: police events such as ward panel meetings, each neighbourhood's priorities, and a monthly count of recorded crime against a year earlier |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
@@ -28,7 +30,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings whose area covers Brockley |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts and air pollution alerts are the exception: they go out at once, at any hour. The daily weather is the other exception: it goes out at 5:30 a.m. London. The job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the two lands on 5:30 London in winter and in British summer time.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts, Southern disruptions, Thames Water spills and air pollution alerts are the exception: they go out at once, at any hour. The daily weather is the other exception: it goes out at 5:30 a.m. London. The job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the two lands on 5:30 London in winter and in British summer time.
 
 ### News
 
@@ -66,6 +68,14 @@ From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open
 ### Windrush line and road works
 
 From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, and a disruption held until morning is late, so they skip the first-week review and posting hours. The first check of each records what is in force and posts nothing.
+
+### Southern trains
+
+Brockley is served by Southern as well as the Windrush line. TfL's API gives Southern's status for its whole network, and each disruption only as a link to a National Rail page; the bot reads that page's heading ("Disruption between Tonbridge and Sevenoaks expected until 09:00") and place (from `og:title`). A disruption posts when either, or the page's slug, names a station on Brockley's route (`SOUTHERN_STATIONS`: London Bridge to Norwood Junction and West Croydon), linked to the National Rail page and credited "National Rail Enquiries"; one elsewhere on Southern is remembered and never posted. Nothing is posted when it clears, since the summary says when it should end. Urgent, like the Windrush line. The first check records what is in force and posts nothing.
+
+### Thames Water storm overflows
+
+From Thames Water's open data API (`THAMES_API`), which gives every storm overflow's live status (573 on 29 November 2026). A post goes out when an overflow discharging into the Ravensbourne or the Quaggy (`THAMES_RIVERS`) starts discharging, and one when it stops; "Offline" changes nothing. On 29 November that meant two outlets: Deptford Creek (Ravensbourne, last discharge 23 June 2026) and Well Hall Road, Eltham (Quaggy, none on record), so expect a few posts a year. Thames Water's licence allows reuse with credit, a link to the licence and a note of changes: posts credit "Thames Water open data", link the licence and say the text is written from the data. The API's times carry no time zone, so posts give none. Its terms ask users to register, so `THAMES_ON` is False until that is done. Urgent, like floods. The first check records each outlet's status and posts nothing.
 
 ### Ward police
 

@@ -919,6 +919,10 @@ def mark_posted(state, item, now):
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
+    elif item['kind'] == 'southern':
+        state['southern'] = sorted(set(state.get('southern', [])) | {item['for']})
+    elif item['kind'] == 'thames':
+        state.setdefault('thames', {})[item['id']] = item['status']
     elif item['kind'] == 'police':
         ward = item['ward']
         if item['for'].startswith('crime:'):
@@ -1017,11 +1021,11 @@ def login(retries=4, client_class=None, password_for=None, session_path=None):
 # with a link belongs in one of them: 'air' was missed on 29 November 2026 and
 # would have crashed at its first post (TestCardKinds).
 TEMPLATED_CARD = ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police', 'air',
-                  'fixmystreet')
+                  'fixmystreet', 'southern', 'thames')
 PHOTO_CARD = ('inaturalist', 'geograph')
 # Kinds identified by their 'for' key in review ids and rejections.
 KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks',
-               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph')
+               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph', 'southern', 'thames')
 
 
 def card_fields(item, fetcher=fetch):
@@ -1787,6 +1791,153 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)
 
 
+# -- Southern trains -------------------------------------------------------------
+# His pick, 29 November 2026. Brockley is served by Southern as well as the
+# Windrush line (TfL's StopPoint 910GBROCKLY lists both). TfL's Unified API
+# carries Southern's status, but for its whole network, Sussex and Surrey
+# included, and each disruption's reason is only a National Rail link (e.g.
+# .../service-disruptions/hildenborough-20261129/). That page's heading is a
+# one-line summary ("Disruption between Tonbridge and Sevenoaks expected until
+# 09:00") and its og:title names the place ("Incident: Hildenborough"); robots.txt
+# allows it. A disruption counts when either names a station on Brockley's
+# Southern route. Posts when one first appears, keyed on the National Rail
+# slug; nothing when it clears, since the summary says when it is expected to
+# end. Skips review and posting hours, like the Windrush line. The first check
+# records what is in force and posts nothing.
+SOUTHERN_API = 'https://api.tfl.gov.uk/Line/southern/Status'
+SOUTHERN_STATIONS = ('London Bridge', 'New Cross Gate', 'Brockley', 'Honor Oak Park', 'Forest Hill',
+                     'Sydenham', 'Crystal Palace', 'Penge West', 'Anerley', 'Norwood Junction',
+                     'West Croydon')
+SOUTHERN_RE = re.compile(r'\b(?:' + '|'.join(re.escape(s) for s in SOUTHERN_STATIONS) + r')\b', re.I)
+NR_LINK_RE = re.compile(r'https?://www\.nationalrail\.co\.uk/(?:service-)?disruptions/([\w-]+)/?')
+NR_CREDIT = 'National Rail Enquiries'
+
+
+def nr_incident(url, fetcher=fetch):
+    """(place, summary) from a National Rail disruption page, or None."""
+    page = fetcher(url)
+    if not page:
+        return None
+    h1 = re.search(r'<h1[^>]*>(.*?)</h1>', page, re.S)
+    summary = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', h1.group(1))).split()) if h1 else ''
+    title = og_tags(page).get('og:title', '')
+    place = re.sub(r'^\s*Incident:\s*|\s*\|\s*National Rail\s*$', '', title).strip()
+    return (place, summary) if summary else None
+
+
+def add_southern(state, queue, now, held, fetcher=fetch):
+    """Queues a post for each new Southern disruption on Brockley's route."""
+    try:
+        lines = json.loads(fetcher(SOUTHERN_API))
+        reasons = [st.get('reason') or '' for line in lines for st in line['lineStatuses']
+                   if st.get('statusSeverity') != 10]
+    except (TypeError, ValueError, KeyError):
+        print('Southern status unreadable')
+        return
+    current = {}
+    for reason in reasons:
+        for m in NR_LINK_RE.finditer(reason):
+            current[m.group(1)] = 'https://www.nationalrail.co.uk/disruptions/' + m.group(1) + '/'
+    if 'southern' not in state:
+        state['southern'] = sorted(current)
+        print(f'Southern: first check, recorded {len(current)} disruptions, posting nothing')
+        return
+    posted = state['southern']
+    for slug in [s for s in posted if s not in current]:
+        posted.remove(slug)                                     # that one has ended
+    for slug, url in current.items():
+        if slug in posted or f'southern:{slug}' in held:
+            continue
+        got = nr_incident(url, fetcher)
+        if got is None:
+            print(f'Southern: {slug} unreadable, trying again next run')
+            continue
+        place, summary = got
+        if not SOUTHERN_RE.search(f'{place} {summary} {slug.replace("-", " ")}'):
+            posted.append(slug)                                 # elsewhere on Southern: never ours
+            continue
+        queue.insert(0, {'kind': 'southern', 'for': slug, 'tags': SCHEDULED_TAGS, 'url': url,
+                         'text': fit(f'🚆 Southern: {summary.rstrip(".")}.\n\n{NR_CREDIT}'),
+                         'card': (f'Southern: {place or "disruption"}',
+                                  f'{NR_CREDIT}. Powered by TfL Open Data.', '')})
+
+
+# -- Thames Water storm overflows ------------------------------------------------
+# His pick, 29 November 2026: a post when a Thames Water storm overflow on
+# Brockley's rivers, the Ravensbourne and the Quaggy, starts discharging, and
+# one when it stops. Thames Water's open data API answered with no key that day
+# (573 outlets, live status), but its terms ask users to register, so
+# THAMES_ON stays False until he has; then flip it. Its licence allows reuse
+# with credit, a link to the licence and a note of changes: the post credits
+# Thames Water, links the licence and says the text is written from the data.
+# On 29 November the matching outlets were Deptford Creek CSO (Ravensbourne,
+# last discharge 23 June 2026) and Well Hall Road, Eltham (Quaggy, none on
+# record), so expect a few posts a year, after heavy rain. The API's times
+# carry no time zone, so posts give none. 'Offline' changes nothing. The first
+# check records each outlet's status and posts nothing. Urgent, like floods.
+THAMES_ON = False
+THAMES_API = 'https://api.thameswater.co.uk/opendata/v2/discharge/status'
+THAMES_LICENCE = 'https://data.thameswater.co.uk/s/terms-of-service'
+THAMES_RIVERS = re.compile(r'\b(?:Ravensbourne|Quaggy)\b', re.I)
+THAMES_PAGE = 1000
+
+
+def fetch_thames(fetcher=fetch):
+    """Every outlet, paging by offset; ValueError if any page is unreadable."""
+    items, offset = [], 0
+    while True:
+        try:
+            page = json.loads(fetcher(f'{THAMES_API}?offset={offset}'))['items']
+        except (TypeError, ValueError, KeyError) as e:
+            raise ValueError(f'page at {offset}: {e}') from e
+        items += page
+        if len(page) < THAMES_PAGE:
+            return items
+        offset += THAMES_PAGE
+
+
+def thames_name(o):
+    return re.sub(r'\s+CSO$', '', o.get('locationName', '')).strip()
+
+
+def add_thames(state, queue, now, held, fetcher=fetch, on=None):
+    """Queues a post when a storm overflow on the Ravensbourne or Quaggy starts
+    or stops discharging."""
+    if not (THAMES_ON if on is None else on):
+        return
+    try:
+        outlets = [o for o in fetch_thames(fetcher) if THAMES_RIVERS.search(o.get('receivingWaterCourse', ''))]
+    except ValueError as e:
+        print(f'Thames Water unreadable ({e})')
+        return
+    current = {o['uniqueId']: o for o in outlets if o.get('uniqueId') and o.get('alertStatus') != 'Offline'}
+    if 'thames' not in state:
+        state['thames'] = {i: o['alertStatus'] for i, o in current.items()}
+        print(f'Thames Water: first check, recorded {len(current)} outlets, posting nothing')
+        return
+    for oid, o in current.items():
+        was, now_status = state['thames'].get(oid), o['alertStatus']
+        if was == now_status or now_status not in ('Discharging', 'Not discharging'):
+            continue
+        if was is None and now_status == 'Not discharging':
+            state['thames'][oid] = now_status                   # a new outlet, quiet: just record it
+            continue
+        name, river = thames_name(o), o.get('receivingWaterCourse', '')
+        if now_status == 'Discharging':
+            text = (f'🟤 Sewage spill: Thames Water’s {name} storm overflow is discharging '
+                    f'into the {river} now.')
+        else:
+            text = f'✅ Thames Water’s {name} storm overflow has stopped discharging into the {river}.'
+        item = {'kind': 'thames', 'for': f'{oid}:{now_status}', 'id': oid, 'status': now_status,
+                'tags': SCHEDULED_TAGS, 'url': THAMES_LICENCE,
+                'text': fit(f'{text}\n\nThames Water open data'),
+                'card': (f'Thames Water storm overflow: {name}',
+                         'Live status from Thames Water open data, used under its licence; '
+                         'post text written from it.', '')}
+        if f'thames:{item["for"]}' not in held:
+            queue.insert(0, item)
+
+
 def km_from_brockley(lat, lon):
     import math
     dlat = (lat - BROCKLEY_STATION[0]) * 111.2
@@ -2020,7 +2171,7 @@ MET_POINT = BROCKLEY_STATION
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
 MET_CREDIT = 'Met Office Weather Warnings'
-URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air')
+URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air', 'southern', 'thames')
 _ATOM = '{http://www.w3.org/2005/Atom}'
 
 
@@ -2626,6 +2777,8 @@ def main():
         add_weeklies(state, queue, now, held)
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
+        add_southern(state, queue, now, held)
+        add_thames(state, queue, now, held)
         add_roadworks(state, queue, now, held)
         add_police(state, queue, now, held)
     approved = rv.review_state(state)['approved']
