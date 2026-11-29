@@ -98,6 +98,12 @@ FEEDS = (
     # Lewisham section only, his call 28 November 2026: the main feed is mostly
     # Greenwich and Kent. About 3 posts a month, mostly Lewisham town centre.
     ('From the Murky Depths', 'https://www.fromthemurkydepths.co.uk/category/lewisham/feed/'),
+    # Brockley Max, the local arts festival's own news, his pick 29 November
+    # 2026: about two posts a month (events, fundraisers, the festival in
+    # June). Its tone is friendly and local; one headline that month was
+    # political ("Farage turns out to be box office poison", a postponed
+    # satire night).
+    ('Brockley Max', 'https://brockleymax.co.uk/feed/'),
 )
 # The Brockley area, his choice 28 November 2026. Ladywell is mostly SE13
 # but stays in: Ladywell Live was the best source of nearby stories when
@@ -134,6 +140,7 @@ LEWISHAM_FEEDS = {
     'https://www.salamandernews.org/rss/',
     'https://www.selondoner.co.uk/tag/lewisham/feed',
     'https://www.fromthemurkydepths.co.uk/category/lewisham/feed/',
+    'https://brockleymax.co.uk/feed/',
 }
 
 # The borough check. Bump BOROUGH_VERSION whenever BOROUGH_SYSTEM changes,
@@ -187,12 +194,14 @@ def fetch(url, headers=(), binary=False):
     for h in headers:
         cmd += ['-H', h]
     try:
-        r = subprocess.run(cmd + [url], capture_output=True, text=not binary, timeout=40)
+        r = subprocess.run(cmd + [url], capture_output=True, timeout=40)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0 or not r.stdout:
         return None
-    return r.stdout
+    # Text is read as UTF-8 with bad bytes replaced: a Latin-1 page (Geograph,
+    # 29 November 2026) raised UnicodeDecodeError out of the whole run.
+    return r.stdout if binary else r.stdout.decode('utf-8', 'replace')
 
 
 def parse_rss(text):
@@ -886,6 +895,20 @@ def mark_posted(state, item, now):
         state[item['kind'] + '_for'] = item['for']
     elif item['kind'] == 'repost':
         state.setdefault('repost_done', []).append(item['for'])
+        texts = state.setdefault('repost_texts', {})
+        if item.get('textkey'):
+            texts[item['textkey']] = now.isoformat()
+        for k in [k for k, at in texts.items() if now - datetime.fromisoformat(at) > timedelta(days=KEEP_DAYS)]:
+            del texts[k]
+    elif item['kind'] == 'fixmystreet':
+        state['fixmystreet_for'] = item['for']
+        done = set(item['ids'])
+        state['fms_pending'] = [r for r in state.get('fms_pending', []) if r['id'] not in done]
+    elif item['kind'] in ('inaturalist', 'geograph'):
+        state[item['kind'] + '_for'] = item['for']
+        state.setdefault(item['kind'] + '_done', []).append(item['pick'])
+        if item.get('taxon'):
+            state.setdefault('inaturalist_taxa', []).append(item['taxon'])
     elif item['kind'] == 'flood':
         state.setdefault('floods', {})[item['area']] = item['level']
     elif item['kind'] == 'metwarning':
@@ -988,6 +1011,19 @@ def login(retries=4, client_class=None, password_for=None, session_path=None):
     raise RuntimeError(f'Could not log in after {retries} attempts: {last}')
 
 
+# Kinds whose link card is title and description from the item, no picture
+# (the property card is drawn); and kinds whose card carries a photo by URL.
+# A kind missing from both is drawn as a food premises card, so every new kind
+# with a link belongs in one of them: 'air' was missed on 29 November 2026 and
+# would have crashed at its first post (TestCardKinds).
+TEMPLATED_CARD = ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police', 'air',
+                  'fixmystreet')
+PHOTO_CARD = ('inaturalist', 'geograph')
+# Kinds identified by their 'for' key in review ids and rejections.
+KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks',
+               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph')
+
+
 def card_fields(item, fetcher=fetch):
     """(title, description, image URL or '') for the link card. The page's
     own tags where it can be read; else the headline, the feed's summary
@@ -995,8 +1031,10 @@ def card_fields(item, fetcher=fetch):
     and last the outlet's name."""
     if item['kind'] in ('weather', 'repost'):
         return ('', '', '')                     # a text post or a repost: no card
-    if item['kind'] in ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police'):
+    if item['kind'] in TEMPLATED_CARD:
         return tuple(item['card'][:2]) + ('',)
+    if item['kind'] in PHOTO_CARD:
+        return tuple(item['card'])
     if item['kind'] != 'news':
         return premises_card_text(item) + ('',)
     page = fetcher(item['url'])
@@ -1049,9 +1087,9 @@ def card_info(item):
 def card_image(item, image_url, fetcher=fetch, renderer=None):
     """Picture bytes for the link card, or None: the outlet's own picture for
     news, a drawn card for food premises."""
-    if item['kind'] == 'news':
+    if item['kind'] in ('news',) + PHOTO_CARD:
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
-    if item['kind'] in ('weather', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police'):
+    if item['kind'] in ('weather', 'repost') + TEMPLATED_CARD and item['kind'] != 'property':
         return None
     import brockley_card
     draw = item['draw'] if item['kind'] == 'property' else card_info(item)
@@ -1326,12 +1364,30 @@ def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_
 # from August 2025 to November 2026 matched (two local music videos, the
 # Telegraph Hill Festival and book sale, the Rivoli in Crofton Park, his own book
 # on sale at Crofton Books).
+# Southeastern (@serailway.bsky.social), his pick 29 November 2026: it does
+# not serve Brockley station, so only posts naming the nearby stations it does
+# (Ladywell, St Johns, New Cross, Lewisham). It posts about six times a day,
+# almost all elsewhere in Kent and south-east London, and repeats engineering
+# notices word for word (one six times in a week), hence the repeat check below.
+# Friends of Honor Oak (@friends.honoroak.org), his pick 29 November 2026:
+# every own post, since all are local (24 from November 2024 to November 2026:
+# new cafes, One Tree Hill events, Honor Oak Park train disruption).
+# The same text from any account is reposted only once in KEEP_DAYS.
 REPOSTS = {                      # handle: (name, what a post must match)
     'calicolibraries.com': ('Calico Libraries', re.compile(r'\bCrofton\s+Park\b', re.I)),
     'transpontine.bsky.social': ('Transpontine', PLACE_RE),
+    'serailway.bsky.social': ('Southeastern', re.compile(
+        r"\b(?:Ladywell|St\.?\s+John'?s|New\s+Cross|Lewisham)\b", re.I)),
+    'friends.honoroak.org': ('Friends of Honor Oak', re.compile(r'\S')),
 }
 REPOST_FEED = ('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed'
                '?actor={}&limit=30&filter=posts_no_replies')
+
+
+def repost_textkey(text):
+    """What two posts must share to count as the same: their first 120
+    letters and digits, case ignored."""
+    return re.sub(r'[^0-9a-z]+', '', text.lower())[:120]
 
 
 def bsky_web_url(uri, handle):
@@ -1344,6 +1400,7 @@ def add_reposts(state, queue, now, held, fetcher=fetch):
     made since that account's first check."""
     since_all = state.setdefault('repost_since', {})
     done = set(state.get('repost_done', []))
+    seen_texts = set(state.get('repost_texts', {}))
     for handle, (name, pattern) in REPOSTS.items():
         if handle not in since_all:
             since_all[handle] = now.isoformat()
@@ -1358,11 +1415,13 @@ def add_reposts(state, queue, now, held, fetcher=fetch):
             post = entry.get('post') or {}
             record = post.get('record') or {}
             uri, cid, text = post.get('uri'), post.get('cid'), record.get('text', '')
+            textkey = repost_textkey(text)
             if (entry.get('reason') or not uri or not cid or uri in done
                     or f'repost:{uri}' in held or record.get('createdAt', '') <= since_all[handle]
-                    or not pattern.search(text)):
+                    or not pattern.search(text) or (textkey and textkey in seen_texts)):
                 continue
-            queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'name': name,
+            seen_texts.add(textkey)
+            queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'name': name, 'textkey': textkey,
                           'url': bsky_web_url(uri, handle),
                           'text': f'Repost of {name} (@{handle}):\n\n{text}', 'tags': []})
 
@@ -2132,13 +2191,257 @@ def add_air(state, queue, now, held, fetcher=fetch):
         queue.insert(0, item)
 
 
+# -- weekly posts: FixMyStreet, iNaturalist, Geograph -------------------------------
+# His picks, 29 November 2026. Each posts at most once a week, from its hour
+# on its day, London time, through the first-week review and posting hours
+# like the planning digest. A week with nothing to post is marked done.
+WEEKLY = {                       # kind: (weekday, Monday 0, from hour)
+    'geograph': (2, 10),         # Wednesday
+    'fixmystreet': (5, 10),      # Saturday
+    'inaturalist': (6, 10),      # Sunday
+}
+
+
+def weekly_due(state, now, held, kind):
+    """The week's key (that day's London date) if the kind is due, else None."""
+    weekday, hour = WEEKLY[kind]
+    london = now.astimezone(LONDON)
+    key = london.date().isoformat()
+    if (london.weekday() != weekday or london.hour < hour or state.get(f'{kind}_for') == key
+            or f'{kind}:{key}' in held):
+        return None
+    return key
+
+
+def add_weekly(state, queue, now, held, kind, item_for):
+    key = weekly_due(state, now, held, kind)
+    if key is None:
+        return
+    item = item_for(state, key, now)
+    if item is None:
+        print(f'{kind}: unreadable')
+    elif 'empty' in item:
+        state[f'{kind}_for'] = key
+        print(f'{kind}: nothing this week')
+    else:
+        queue.append(item)
+
+
+# FixMyStreet: a weekly count of the problems reported in the four SE4 wards,
+# from FixMyStreet's per-ward RSS (20 newest each; Brockley ward had 20 in ten
+# days in November 2026). Counted, never quoted: reports are residents' own
+# words and can name people. The feeds are read once a London day, 3 seconds
+# apart (robots.txt asks for a 3-second crawl delay), and new reports wait in
+# fms_pending for Saturday's post. The first read records what is there.
+FMS_FEED = 'https://www.fixmystreet.com/rss/area/Lewisham/{}'
+FMS_LINK = 'https://www.fixmystreet.com/reports/Lewisham'
+FMS_WARDS = ('Brockley', 'Crofton Park', 'Ladywell', 'Telegraph Hill')
+FMS_DELAY = 3
+FMS_KINDS = (                    # what a category contains: the name it is counted under
+    ('graffiti', 'Graffiti'), ('fly', 'Fly-tipping'), ('light', 'Street lights'),   # graffiti first: 'Graffiti / Flyposting'
+    ('pothole', 'Potholes'), ('litter', 'Litter'), ('rubbish', 'Litter'), ('clean', 'Street cleaning'),
+    ('bin', 'Bins'), ('parking', 'Parking'), ('vehicle', 'Abandoned vehicles'), ('tree', 'Trees'),
+    ('pavement', 'Pavements'), ('drain', 'Drains'), ('road', 'Roads'),
+)
+
+
+def fms_kind(category):
+    c = (category or '').lower()
+    for word, name in FMS_KINDS:
+        if word in c:
+            return name
+    return 'Other'
+
+
+def fms_reports(fetcher=fetch, sleep=time.sleep):
+    """[{id, ward, kind}] from the four ward feeds; None if any is unreadable."""
+    out = []
+    for n, ward in enumerate(FMS_WARDS):
+        if n:
+            sleep(FMS_DELAY)
+        text = fetcher(FMS_FEED.format(urllib.parse.quote(ward)))
+        try:
+            root = ET.fromstring(text)
+        except (TypeError, ET.ParseError):
+            return None
+        for it in root.iter('item'):
+            m = re.search(r'/report/(\d+)', it.findtext('link') or '')
+            if m:
+                out.append({'id': m.group(1), 'ward': ward, 'kind': fms_kind(it.findtext('category'))})
+    return out
+
+
+def check_fixmystreet(state, now, fetcher=fetch, sleep=time.sleep):
+    """Once a London day: adds reports not seen before to fms_pending."""
+    today = now.astimezone(LONDON).date().isoformat()
+    if state.get('fms_checked') == today:
+        return
+    reports = fms_reports(fetcher, sleep)
+    if reports is None:
+        print('FixMyStreet: a ward feed was unreadable')
+        return
+    state['fms_checked'] = today
+    seen = state.setdefault('fms_seen', {})
+    first = not seen
+    pending = state.setdefault('fms_pending', [])
+    for r in reports:
+        if r['id'] not in seen:
+            seen[r['id']] = today
+            if not first:
+                pending.append(r)
+    for rid in [i for i, d in seen.items() if d < (now - timedelta(days=60)).date().isoformat()]:
+        del seen[rid]
+    if first:
+        print(f'FixMyStreet: first check, recorded {len(reports)} reports, counting from now')
+
+
+def fixmystreet_item(state, key, now):
+    pending = state.get('fms_pending', [])
+    if not pending:
+        return {'empty': True}
+    kinds = Counter(r['kind'] for r in pending).most_common()
+    named = [(k, n) for k, n in kinds if k != 'Other'][:4]
+    rest = len(pending) - sum(n for _, n in named)
+    by_kind = ' · '.join(f'{k} {n}' for k, n in named) + (f' · other {rest}' if rest else '')
+    wards = Counter(r['ward'] for r in pending)
+    by_ward = ' · '.join(f'{w} {wards[w]}' for w in FMS_WARDS if wards[w])
+    n = len(pending)
+    text = (f'📋 {n} problem{"s" if n != 1 else ""} reported on FixMyStreet this week in the four SE4 wards\n\n'
+            f'{by_kind}\n\n{by_ward}')
+    return {'kind': 'fixmystreet', 'for': key, 'ids': [r['id'] for r in pending], 'text': fit(text),
+            'tags': ['Brockley', 'Lewisham'], 'url': FMS_LINK,
+            'card': ('FixMyStreet: Lewisham', 'Problems reported to Lewisham Council through FixMyStreet.', '')}
+
+
+# iNaturalist: one research-grade observation a week from within 1.5 km of
+# Brockley station, the most faved of the last seven days, whose first photo
+# is CC BY or CC0 (the API's photo_license filter), skipping species already
+# posted and any observation with its location hidden. Credited with
+# iNaturalist's own attribution line. 48 such observations in November 2026,
+# 12 in August.
+INAT_API = ('https://api.inaturalist.org/v1/observations?lat={}&lng={}&radius=1.5'
+            '&photo_license=cc-by,cc0&photos=true&quality_grade=research&d1={}&order_by=votes&per_page=50')
+INAT_LINK = 'https://www.inaturalist.org/observations/{}'
+INAT_EMOJI = {'Plantae': '🌿', 'Aves': '🐦', 'Insecta': '🐞', 'Fungi': '🍄', 'Mammalia': '🦊',
+              'Arachnida': '🕷️', 'Mollusca': '🐌', 'Amphibia': '🐸', 'Reptilia': '🦎'}
+
+
+def inaturalist_item(state, key, now, fetcher=fetch):
+    since = (now.astimezone(LONDON).date() - timedelta(days=7)).isoformat()
+    try:
+        results = json.loads(fetcher(INAT_API.format(*BROCKLEY_STATION, since)))['results']
+    except (TypeError, ValueError, KeyError):
+        return None
+    done_taxa = set(state.get('inaturalist_taxa', []))
+    done = set(state.get('inaturalist_done', []))
+    for o in results:
+        taxon = o.get('taxon') or {}
+        photo = (o.get('photos') or [{}])[0]
+        if (o.get('id') in done or taxon.get('id') in done_taxa or o.get('obscured') or o.get('geoprivacy')
+                or photo.get('license_code') not in ('cc-by', 'cc0') or not photo.get('url')):
+            continue
+        sci = taxon.get('name', '')
+        common = (taxon.get('preferred_common_name') or '').strip()
+        name = f'{common[:1].upper()}{common[1:]} ({sci})' if common else sci
+        try:
+            seen = datetime.strptime(o['observed_on'], '%Y-%m-%d')
+            when = f', {seen.day} {seen:%B}'
+        except (KeyError, TypeError, ValueError):
+            when = ''
+        user = (o.get('user') or {}).get('login', '')
+        # iNaturalist's own line for CC BY ("(c) jamie-aa, some rights
+        # reserved (CC BY)"); for CC0 it says only "no rights reserved".
+        attribution = (photo.get('attribution') or '') if photo['license_code'] == 'cc-by' else f'by {user} (CC0)'
+        emoji = INAT_EMOJI.get(taxon.get('iconic_taxon_name'), '🔎')
+        text = f'{emoji} Spotted near Brockley this week: {name}{when}\n\nPhoto {attribution}, via iNaturalist'
+        return {'kind': 'inaturalist', 'for': key, 'pick': o['id'], 'taxon': taxon.get('id'), 'text': fit(text),
+                'tags': ['Brockley', 'nature'], 'url': INAT_LINK.format(o['id']),
+                'card': (name, f'Observed by {user} on iNaturalist. Photo {attribution}.'.replace(' by  on', ' on'),
+                         photo['url'].replace('/square.', '/medium.'))}
+    return {'empty': True}
+
+
+# Geograph: one photograph a week of the area within 1.5 km of Brockley
+# station, the earliest submitted not yet posted (mostly 2008 to 2015). The
+# syndicator gives 15 photos per query and ignores paging, so the pool is the
+# nine 1 km grid squares around the station, about 100 photos. Each photo's
+# own page is read for its picture, its date taken and its licence, which
+# must be CC BY-SA (2.0 on every page checked 29 November 2026).
+GEOGRAPH_FEED = 'https://api.geograph.org.uk/syndicator.php?q={}&format=RSS'
+GEOGRAPH_SQUARES = [f'TQ{e}{n}' for e in (35, 36, 37) for n in (74, 75, 76)]
+GEOGRAPH_NS = {'r': 'http://purl.org/rss/1.0/', 'dc': 'http://purl.org/dc/elements/1.1/',
+               'g': 'http://www.georss.org/georss'}
+GEOGRAPH_KM = 1.5
+
+
+def geograph_pool(fetcher=fetch, sleep=time.sleep):
+    pool = {}
+    for n, square in enumerate(GEOGRAPH_SQUARES):
+        if n:
+            sleep(2)
+        try:                                       # bytes: the feed declares ISO-8859-1
+            root = ET.fromstring(fetcher(GEOGRAPH_FEED.format(square), binary=True))
+        except (TypeError, ET.ParseError):
+            continue
+        for it in root.findall('r:item', GEOGRAPH_NS):
+            link = it.findtext('r:link', namespaces=GEOGRAPH_NS) or ''
+            m = re.search(r'/photo/(\d+)$', link)
+            try:
+                lat, lon = map(float, (it.findtext('g:point', namespaces=GEOGRAPH_NS) or '').split())
+            except ValueError:
+                continue
+            if m and km_from_brockley(lat, lon) <= GEOGRAPH_KM:
+                title = (it.findtext('r:title', namespaces=GEOGRAPH_NS) or '').split(' : ', 1)[-1].strip()
+                pool[int(m.group(1))] = {'id': int(m.group(1)), 'url': link, 'title': title,
+                                         'by': (it.findtext('dc:creator', namespaces=GEOGRAPH_NS) or '').strip()}
+    return pool
+
+
+def geograph_page(page):
+    """(image URL, licence URL, date taken as '11 March 2011') from a photo page."""
+    image = re.search(r'<meta property="og:image" content="([^"]+)"', page or '')
+    licence = re.search(r'href="(https?://creativecommons\.org/licenses/[^"]+)"', page or '')
+    # "Friday, 11 March, 2011", "September 2003" or "2003": as precise as the photographer gave it.
+    taken = re.search(r'<dt>Date Taken</dt>\s*<dd[^>]*>\s*(?:\w+day,\s*)?((?:\d{1,2} )?(?:[A-Z][a-z]+,? )?\d{4})\b',
+                      page or '')
+    return (image.group(1) if image else '', licence.group(1) if licence else '',
+            taken.group(1).replace(',', '') if taken else '')
+
+
+def geograph_item(state, key, now, fetcher=fetch, sleep=time.sleep):
+    pool = geograph_pool(fetcher, sleep)
+    if not pool:
+        return None
+    done = set(state.get('geograph_done', []))
+    for pid in sorted(i for i in pool if i not in done):
+        photo = pool[pid]
+        page = fetcher(photo['url'], binary=True)       # ISO-8859-1, per its header
+        image, licence, taken = geograph_page(page.decode('latin-1') if isinstance(page, bytes) else page)
+        if not image or '/by-sa/' not in licence:
+            continue
+        version = re.search(r'/by-sa/([\d.]+)', licence).group(1)
+        when = f', {taken}' if taken else ''
+        text = f'📷 {photo["title"]}{when}\n\nPhoto © {photo["by"]}, CC BY-SA {version}, via Geograph'
+        return {'kind': 'geograph', 'for': key, 'pick': pid, 'text': fit(text), 'tags': ['Brockley'],
+                'url': photo['url'],
+                'card': (photo['title'], f'Photographed {taken or "for Geograph"} by {photo["by"]}. '
+                         f'Licensed CC BY-SA {version}.', image)}
+    return {'empty': True}
+
+
+def add_weeklies(state, queue, now, held):
+    check_fixmystreet(state, now)
+    add_weekly(state, queue, now, held, 'fixmystreet', fixmystreet_item)
+    add_weekly(state, queue, now, held, 'inaturalist', inaturalist_item)
+    add_weekly(state, queue, now, held, 'geograph', geograph_item)
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
-    if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
-                        'roadworks', 'police', 'air'):
+    if item['kind'] == 'news' or item['kind'] in KEYED_KINDS:
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -2163,7 +2466,7 @@ def review_mail(state, new, now):
         # News drafts got their card in add_lines; food premises ones get it here.
         item.setdefault('card', card_fields(item))
         body = post_text(item).build_text()
-        image = card_image(item, item['card'][2] if item['kind'] == 'news' else '')
+        image = card_image(item, item['card'][2] if item['kind'] in ('news',) + PHOTO_CARD else '')
         if image and len(image) > MAX_IMAGE_BYTES:
             image = shrink_image(image)
         png = rv.preview_png(rv.preview_html(item, body, image, avatar))
@@ -2249,6 +2552,7 @@ def main():
         add_floods(state, queue, now, held)
         add_met_warnings(state, queue, now, held)
         add_air(state, queue, now, held)
+        add_weeklies(state, queue, now, held)
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
         add_roadworks(state, queue, now, held)

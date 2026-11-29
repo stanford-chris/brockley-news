@@ -28,10 +28,13 @@ def sources_off():
     separately hit Python's limit of 20 blocks when the 9th source was added."""
     import contextlib
     stack = contextlib.ExitStack()
-    for name in ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
-                 'add_planning', 'add_windrush', 'add_roadworks', 'add_police'):
+    for name in SOURCES_OFF:
         stack.enter_context(mock.patch.object(bp, name))
     return stack
+
+
+SOURCES_OFF = ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
+               'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies')
 
 
 LETTER = bp.FEEDS[0][1]
@@ -1659,6 +1662,251 @@ class TestPolice(unittest.TestCase):
         self.assertEqual(rv.item_id(q[0]), 'police:Brockley:?? Brockley Ward Panel Meeting:2026-12-09T19:00:00')
         self.assertIsNone(bp.card_image(q[0], ''))
         self.assertTrue(bp.card_fields(q[0])[1].endswith('Open Government Licence v3.0.'))
+
+
+class TestSourcesOffCoversMain(unittest.TestCase):
+    def test_every_source_main_calls_is_stubbed(self):
+        # On 29 November 2026 a new source missing from SOURCES_OFF made the
+        # main() tests fetch live feeds (and hang on the crawl delays).
+        import inspect, re
+        called = set(re.findall(r'^\s+(add_\w+|judge_borough)\(state', inspect.getsource(bp.main), re.M))
+        self.assertTrue(called)
+        self.assertEqual(called - set(SOURCES_OFF), set())
+
+
+class TestCardKinds(unittest.TestCase):
+    def test_every_linked_kind_has_a_card(self):
+        # 'air' was missing on 29 November 2026: its first post would have
+        # been drawn as a food premises card and crashed.
+        linked = set(bp.KEYED_KINDS) - {'weather', 'repost'}
+        self.assertEqual(linked - set(bp.TEMPLATED_CARD) - set(bp.PHOTO_CARD), set())
+
+    def test_air_card_and_no_picture(self):
+        item = bp.air_item({'band': 'Moderate', 'index': 4, 'pollutants': ['Ozone'], 'bulletin': 'x'})
+        self.assertEqual(bp.card_fields(item)[0], 'Lewisham - Honor Oak Park: London Air')
+        self.assertIsNone(bp.card_image(item, ''))
+
+    def test_photo_card_fetches_its_picture(self):
+        item = {'kind': 'geograph', 'url': 'https://www.geograph.org.uk/photo/1',
+                'card': ('T', 'D', 'https://t0.geograph.org.uk/x.jpg')}
+        self.assertEqual(bp.card_fields(item), ('T', 'D', 'https://t0.geograph.org.uk/x.jpg'))
+        got = []
+        bp.card_image(item, 'https://t0.geograph.org.uk/x.jpg',
+                      fetcher=lambda url, binary=False: got.append((url, binary)) or b'img')
+        self.assertEqual(got, [('https://t0.geograph.org.uk/x.jpg', True)])
+
+    def test_send_air_builds_a_link_card(self):
+        item = bp.air_item({'band': 'High', 'index': 7, 'pollutants': ['Ozone'], 'bulletin': 'x'})
+        client = mock.Mock()
+        bp.send(client, item)
+        embed = client.send_post.call_args.kwargs['embed']
+        self.assertEqual(embed.external.uri, bp.AIR_LINK)
+
+    def test_brockley_max_is_a_lewisham_feed(self):
+        self.assertIn(('Brockley Max', 'https://brockleymax.co.uk/feed/'), bp.FEEDS)
+        self.assertIn('https://brockleymax.co.uk/feed/', bp.LEWISHAM_FEEDS)
+
+
+class TestNewReposts(unittest.TestCase):
+    SINCE = '2026-11-28T12:00:00+00:00'
+
+    def feeds(self, by_handle):
+        import json
+        def fetcher(url):
+            for handle, posts in by_handle.items():
+                if handle in url:
+                    return json.dumps({'feed': [{'post': {'uri': f'at://did:plc:{handle}/app.bsky.feed.post/{u}',
+                                                          'cid': 'c' + u, 'record': {'createdAt': w, 'text': t}}}
+                                                for u, w, t in reversed(posts)]})
+            return json.dumps({'feed': []})
+        return fetcher
+
+    def run_reposts(self, by_handle, state=None):
+        state = state or {'repost_since': {h: self.SINCE for h in bp.REPOSTS}}
+        queue = []
+        bp.add_reposts(state, queue, NOW, set(), fetcher=self.feeds(by_handle))
+        return queue, state
+
+    def test_southeastern_only_nearby_stations_and_no_repeats(self):
+        notice = 'Engineering work: buses replace trains between New Cross & Dartford'
+        q, state = self.run_reposts({'serailway': [
+            ('a', '2026-11-29T09:00:00Z', 'A train has broken down at #StoneCrossing'),
+            ('b', '2026-11-29T10:00:00Z', notice),
+            ('c', '2026-11-29T11:00:00Z', notice),
+            ('d', '2026-11-29T12:00:00Z', 'Signal fault at Lewisham, trains delayed'),
+            ('e', '2026-11-29T13:00:00Z', "Lifts out of order at St John's station")]})
+        self.assertEqual([i['for'][-1] for i in q], ['b', 'd', 'e'])
+        self.assertEqual(q[0]['name'], 'Southeastern')
+        bp.mark_posted(state, q[0], NOW)
+        q2, _ = self.run_reposts({'serailway': [('f', '2026-11-30T10:00:00Z', notice)]}, state)
+        self.assertEqual(q2, [])
+
+    def test_repeat_forgotten_after_two_weeks(self):
+        state = {'repost_since': {h: self.SINCE for h in bp.REPOSTS},
+                 'repost_texts': {bp.repost_textkey('Old notice about Lewisham'): '2026-11-01T00:00:00+00:00'}}
+        bp.mark_posted(state, {'kind': 'repost', 'for': 'x', 'textkey': 'new'}, NOW)
+        self.assertEqual(set(state['repost_texts']), {'new'})
+
+    def test_friends_of_honor_oak_every_own_post(self):
+        q, _ = self.run_reposts({'friends.honoroak': [
+            ('a', '2026-11-29T09:00:00Z', 'Opening this winter: a new cafe on Brockley Rise'),
+            ('b', '2026-11-29T10:00:00Z', 'One Tree Hill Allotments open day, this Sunday')]})
+        self.assertEqual([(i['name'], i['for'][-1]) for i in q],
+                         [('Friends of Honor Oak', 'a'), ('Friends of Honor Oak', 'b')])
+
+
+def fms_feed(*items):
+    body = ''.join(f'<item><title>{t}</title><link>https://www.fixmystreet.com/report/{i}</link>'
+                   f'<category>{c}</category></item>' for i, t, c in items)
+    return f'<?xml version="1.0"?><rss version="2.0"><channel>{body}</channel></rss>'
+
+
+class TestFixMyStreet(unittest.TestCase):
+    def fetcher(self, by_ward):
+        import urllib.parse
+        return lambda url: by_ward.get(urllib.parse.unquote(url.rsplit('/', 1)[1]), fms_feed())
+
+    def test_first_check_records_then_counts_new_once_a_day(self):
+        state, sleeps = {}, []
+        first = {'Brockley': fms_feed((1, 'Rubbish', 'Fly Tipping'))}
+        bp.check_fixmystreet(state, NOW, fetcher=self.fetcher(first), sleep=sleeps.append)
+        self.assertEqual((state['fms_pending'], sleeps), ([], [3, 3, 3]))
+        second = {'Brockley': fms_feed((1, 'Rubbish', 'Fly Tipping'), (2, 'Sofa', 'Flytipping - General (Estates)')),
+                  'Ladywell': fms_feed((3, 'Day burning', 'Light on during daylight hours'))}
+        bp.check_fixmystreet(state, NOW + timedelta(hours=1), fetcher=lambda url: self.fail('read twice'),
+                             sleep=lambda s: None)
+        bp.check_fixmystreet(state, NOW + timedelta(days=1), fetcher=self.fetcher(second), sleep=lambda s: None)
+        self.assertEqual(sorted(r['id'] for r in state['fms_pending']), ['2', '3'])
+
+    def test_unreadable_ward_changes_nothing(self):
+        state = {'fms_seen': {'1': '2026-11-27'}, 'fms_pending': []}
+        bp.check_fixmystreet(state, NOW, fetcher=lambda url: None, sleep=lambda s: None)
+        self.assertNotIn('fms_checked', state)
+
+    def test_digest_counts_by_kind_and_ward(self):
+        pending = ([{'id': str(i), 'ward': 'Brockley', 'kind': 'Fly-tipping'} for i in range(5)]
+                   + [{'id': 'L', 'ward': 'Ladywell', 'kind': 'Street lights'},
+                      {'id': 'O', 'ward': 'Telegraph Hill', 'kind': 'Other'}])
+        item = bp.fixmystreet_item({'fms_pending': pending}, '2026-11-28', NOW)
+        self.assertEqual(item['text'], '📋 7 problems reported on FixMyStreet this week in the four SE4 wards\n\n'
+                                       'Fly-tipping 5 · Street lights 1 · other 1\n\n'
+                                       'Brockley 5 · Ladywell 1 · Telegraph Hill 1')
+        state = {'fms_pending': pending + [{'id': 'late', 'ward': 'Brockley', 'kind': 'Graffiti'}]}
+        bp.mark_posted(state, item, NOW)
+        self.assertEqual(([r['id'] for r in state['fms_pending']], state['fixmystreet_for']), (['late'], '2026-11-28'))
+        self.assertEqual(bp.fixmystreet_item({'fms_pending': []}, 'k', NOW), {'empty': True})
+
+    def test_kinds(self):
+        self.assertEqual([bp.fms_kind(c) for c in ('Fly Tipping', 'Light on during daylight hours',
+                                                    'Graffiti / Flyposting on stop', 'Abandoned vehicles', 'Weeding Request')],
+                         ['Fly-tipping', 'Street lights', 'Graffiti', 'Abandoned vehicles', 'Other'])
+
+
+class TestWeekly(unittest.TestCase):
+    SAT_10 = datetime(2026, 11, 28, 10, 30, tzinfo=timezone.utc)      # GMT, so 10:30 London
+
+    def test_due_only_on_its_day_from_its_hour_once(self):
+        self.assertEqual(bp.weekly_due({}, self.SAT_10, set(), 'fixmystreet'), '2026-11-28')
+        self.assertIsNone(bp.weekly_due({}, self.SAT_10 - timedelta(hours=1), set(), 'fixmystreet'))
+        self.assertIsNone(bp.weekly_due({}, self.SAT_10, set(), 'inaturalist'))
+        self.assertIsNone(bp.weekly_due({'fixmystreet_for': '2026-11-28'}, self.SAT_10, set(), 'fixmystreet'))
+        self.assertIsNone(bp.weekly_due({}, self.SAT_10, {'fixmystreet:2026-11-28'}, 'fixmystreet'))
+
+    def test_empty_week_is_marked_done(self):
+        state, queue = {}, []
+        bp.add_weekly(state, queue, self.SAT_10, set(), 'fixmystreet', lambda st, k, n: {'empty': True})
+        self.assertEqual((queue, state['fixmystreet_for']), ([], '2026-11-28'))
+
+
+class TestINaturalist(unittest.TestCase):
+    def obs(self, oid, taxon, licence='cc-by', **extra):
+        o = {'id': oid, 'observed_on': '2026-11-27', 'user': {'login': 'jamie-aa'},
+             'taxon': {'id': taxon, 'name': 'Clematis vitalba', 'preferred_common_name': "old man's beard",
+                       'iconic_taxon_name': 'Plantae'},
+             'photos': [{'license_code': licence, 'attribution': '(c) jamie-aa, some rights reserved (CC BY)',
+                         'url': 'https://static.inaturalist.org/photos/1/square.jpg'}]}
+        o.update(extra)
+        return o
+
+    def run_item(self, results, state=None):
+        import json
+        return bp.inaturalist_item(state or {}, '2026-11-29', NOW, fetcher=lambda url: json.dumps({'results': results}))
+
+    def test_first_usable_observation(self):
+        item = self.run_item([self.obs(1, 10, licence='cc-by-nc'), self.obs(2, 11, obscured=True),
+                              self.obs(3, 12, geoprivacy='private'), self.obs(4, 13)])
+        self.assertEqual(item['pick'], 4)
+        self.assertEqual(item['text'], "🌿 Spotted near Brockley this week: Old man's beard (Clematis vitalba), 27 November"
+                                       '\n\nPhoto (c) jamie-aa, some rights reserved (CC BY), via iNaturalist')
+        self.assertEqual(item['card'][2], 'https://static.inaturalist.org/photos/1/medium.jpg')
+        self.assertEqual(item['url'], 'https://www.inaturalist.org/observations/4')
+
+    def test_cc0_credits_the_observer(self):
+        item = self.run_item([self.obs(4, 13, licence='cc0')])
+        self.assertTrue(item['text'].endswith('Photo by jamie-aa (CC0), via iNaturalist'))
+
+    def test_posted_observation_and_species_skipped(self):
+        self.assertEqual(self.run_item([self.obs(4, 13)], {'inaturalist_done': [4]}), {'empty': True})
+        self.assertEqual(self.run_item([self.obs(5, 13)], {'inaturalist_taxa': [13]}), {'empty': True})
+        self.assertIsNone(bp.inaturalist_item({}, 'k', NOW, fetcher=lambda url: None))
+
+    def test_mark_posted_records_species(self):
+        item = self.run_item([self.obs(4, 13)])
+        state = {}
+        bp.mark_posted(state, item, NOW)
+        self.assertEqual((state['inaturalist_done'], state['inaturalist_taxa'], state['inaturalist_for']),
+                         ([4], [13], '2026-11-29'))
+
+
+GEO_RSS = """<?xml version="1.0" encoding="ISO-8859-1"?>
+<rdf:RDF xmlns="http://purl.org/rss/1.0/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:georss="http://www.georss.org/georss" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<item rdf:about="x"><title>TQ3675 : Brockley station</title><link>https://www.geograph.org.uk/photo/200</link>
+<dc:creator>Derek Harper</dc:creator><georss:point>51.4646 -0.0376</georss:point></item>
+<item rdf:about="y"><title>TQ3675 : Platform 1</title><link>https://www.geograph.org.uk/photo/100</link>
+<dc:creator>A Person</dc:creator><georss:point>51.4647 -0.0377</georss:point></item>
+<item rdf:about="z"><title>TQ3874 : Far away</title><link>https://www.geograph.org.uk/photo/50</link>
+<dc:creator>B Person</dc:creator><georss:point>51.43 -0.01</georss:point></item>
+</rdf:RDF>"""
+
+
+def geo_page(licence='http://creativecommons.org/licenses/by-sa/2.0/', image=True):
+    return ((f'<meta property="og:image" content="https://t0.geograph.org.uk/stamped/1.jpg" />' if image else '')
+            + '<dt>Date Taken</dt> <dd class=numeric title="16 years ago">Friday, 11 March, 2011 &nbsp;'
+            + f'<a href="{licence}">Creative Commons Licence</a>')
+
+
+class TestGeograph(unittest.TestCase):
+    def fetcher(self, pages):
+        return lambda url, binary=False: pages.get(url, GEO_RSS.encode('latin-1') if 'syndicator' in url else None)
+
+    def test_pool_is_near_and_earliest_unposted_is_picked(self):
+        pages = {'https://www.geograph.org.uk/photo/100': geo_page(image=False),
+                 'https://www.geograph.org.uk/photo/200': geo_page()}
+        sleeps = []
+        item = bp.geograph_item({}, '2026-12-02', NOW, fetcher=self.fetcher(pages), sleep=sleeps.append)
+        self.assertEqual(len(sleeps), len(bp.GEOGRAPH_SQUARES) - 1)
+        self.assertEqual(item['pick'], 200)            # 100 has no picture; 50 is too far
+        self.assertEqual(item['text'], '📷 Brockley station, 11 March 2011\n\nPhoto © Derek Harper, CC BY-SA 2.0, via Geograph')
+        self.assertEqual(item['card'][2], 'https://t0.geograph.org.uk/stamped/1.jpg')
+
+    def test_other_licence_and_posted_skipped(self):
+        pages = {'https://www.geograph.org.uk/photo/100': geo_page(licence='http://creativecommons.org/licenses/by-nc/2.0/'),
+                 'https://www.geograph.org.uk/photo/200': geo_page()}
+        item = bp.geograph_item({'geograph_done': [200]}, 'k', NOW, fetcher=self.fetcher(pages), sleep=lambda s: None)
+        self.assertEqual(item, {'empty': True})
+        self.assertIsNone(bp.geograph_item({}, 'k', NOW, fetcher=lambda url, binary=False: None, sleep=lambda s: None))
+
+    def test_date_taken_as_given(self):
+        for dd, want in (('Friday, 11 March, 2011 &nbsp;', '11 March 2011'), ('September 2003 &nbsp;', 'September 2003'),
+                         ('2003 &nbsp;', '2003')):
+            self.assertEqual(bp.geograph_page(f'<dt>Date Taken</dt>\n\t<dd class=numeric title="x">{dd}</dd>')[2], want)
+
+    def test_latin1_page_decoded(self):
+        page = geo_page().replace('Friday, 11 March', 'Friday, 11 March').encode('latin-1') + 'Café £'.encode('latin-1')
+        pages = {'https://www.geograph.org.uk/photo/100': page, 'https://www.geograph.org.uk/photo/200': page}
+        item = bp.geograph_item({}, 'k', NOW, fetcher=self.fetcher(pages), sleep=lambda s: None)
+        self.assertEqual(item['pick'], 100)
 
 
 class TestDryRun(unittest.TestCase):

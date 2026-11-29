@@ -19,6 +19,11 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Ward police | New events and priorities as listed; crime monthly from 9:00 London | For Brockley, Crofton Park, Ladywell and Telegraph Hill wards: police events such as ward panel meetings, each neighbourhood's priorities, and a monthly count of recorded crime against a year earlier |
 | Library reposts | As they appear | Plain reposts of Calico Libraries posts that name Crofton Park Library |
 | Transpontine reposts | As they appear | Plain reposts of Transpontine's posts that name the Brockley area |
+| Southeastern reposts | As they appear | Plain reposts of Southeastern's posts that name Ladywell, St Johns, New Cross or Lewisham |
+| Friends of Honor Oak reposts | As they appear | Plain reposts of every Friends of Honor Oak post |
+| Geograph photo | Weekly, from 10:00 London on Wednesdays | An older photograph of the area from Geograph, credited |
+| FixMyStreet count | Weekly, from 10:00 London on Saturdays | How many problems were reported in the four SE4 wards, by kind and ward |
+| iNaturalist sighting | Weekly, from 10:00 London on Sundays | One wildlife or plant observation from within 1.5 km of Brockley station, with its photo |
 | Air pollution | When it rises to Moderate or worse, and when it is back to Low | London Air's hourly index at its Honor Oak Park site |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
@@ -29,7 +34,7 @@ Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and 
 
 Stories come only from these outlets' own RSS feeds, never from Google News:
 
-The Lewisham Letter, Ladywell Live, Eastlondonlines (Lewisham section), My London (Lewisham and Brockley tags), Southwark News, Greenwich Wire, BBC News London, The Standard, Salamander News, SE Londoner and From the Murky Depths (Lewisham section).
+The Lewisham Letter, Ladywell Live, Eastlondonlines (Lewisham section), My London (Lewisham and Brockley tags), Southwark News, Greenwich Wire, BBC News London, The Standard, Salamander News, SE Londoner, From the Murky Depths (Lewisham section) and Brockley Max (the festival's own news).
 
 A story qualifies in one of two ways:
 
@@ -76,12 +81,24 @@ Plain reposts, the other account's own words, with no A.I. and no text added. Re
 
 - **Calico Libraries** (@calicolibraries.com), which runs Crofton Park Library: posts that name Crofton Park.
 - **Transpontine** (@transpontine.bsky.social), a New Cross and Deptford history and culture account: posts that name the Brockley area, using the same place list as the news. 9 of its 88 own posts from August 2025 to November 2026 would have qualified.
+- **Southeastern** (@serailway.bsky.social): posts naming Ladywell, St Johns, New Cross or Lewisham, the nearby stations it serves (it does not serve Brockley). It posts about six times a day, almost all elsewhere.
+- **Friends of Honor Oak** (@friends.honoroak.org): every post, about one a month.
+
+The same text from any account is reposted only once in two weeks, since Southeastern repeats its engineering notices word for word.
 
 Reposts go through the first-week review and posting hours.
 
 ### Air pollution
 
 From [London Air](https://www.londonair.org.uk)'s hourly index for its Honor Oak Park site (HP1), Lewisham's only open site, about 1.5 km south of Brockley station. The index runs from 1 to 10 in four bands (Low, Moderate, High, Very High), and the worst pollutant sets it. A post goes out when the band rises to Moderate or worse past the last band announced, naming the pollutant. Once it has read Low for 24 hours (`AIR_CLEAR_HOURS`), one "back to Low" post follows, so an index flickering between 3 and 4 does not post every hour, and ozone falling overnight does not end a summer spell. Over the year to 28 November 2026 the site was Moderate or worse on 50 days in 18 spells, mostly ozone from April to August. A fall from High to Moderate posts nothing. A bulletin more than six hours old is ignored. The text is templated from the data, so these skip the first-week review and posting hours. The first check records the band and posts nothing. London Air's API is under the Open Government Licence v2.0.
+
+### Weekly: Geograph, FixMyStreet and iNaturalist
+
+Each posts at most once a week, through the first-week review and posting hours. A week with nothing to post is skipped.
+
+- **Geograph** (Wednesdays): the earliest-submitted photo not yet posted from within 1.5 km of Brockley station, from Geograph's syndicator for the nine 1 km grid squares around it (about 100 photos, mostly 2003 to 2015). Each photo's page is read for the picture, the date taken and the licence, which must be CC BY-SA. Credited "Photo © name, CC BY-SA 2.0, via Geograph".
+- **FixMyStreet** (Saturdays): a count of the problems reported since the last post in the Brockley, Crofton Park, Ladywell and Telegraph Hill wards, by kind and by ward, from FixMyStreet's per-ward RSS. Reports are counted, never quoted. The feeds are read once a day, three seconds apart, as FixMyStreet's robots.txt asks.
+- **iNaturalist** (Sundays): the most-faved research-grade observation of the last seven days within 1.5 km of Brockley station whose photo is CC BY or CC0, skipping species already posted and observations with hidden locations. Credited with iNaturalist's own attribution line.
 
 ### Weather and home sales
 
