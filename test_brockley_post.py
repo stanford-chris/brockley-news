@@ -1411,7 +1411,7 @@ class TestMetWarnings(unittest.TestCase):
                          met_feature(wid='bbbb-2', kinds=('RAIN',), rings=CUMBRIA_BOX))
         self.assertEqual(len(q), 1)                                 # only the outline covering Brockley
         self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind: Strong winds may bring some disruption on '
-                                       'Monday\n\nFrom 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December'
+                                       'Monday\n\nFrom 3 a.m. Monday, 30 November to 12:30 p.m. Tuesday, 1 December'
                                        '\n\nMet Office Weather Warnings')
         self.assertEqual(q[0]['url'], 'https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings'
                                       '#?date=2026-11-30&id=aaaa-1')
@@ -1421,7 +1421,7 @@ class TestMetWarnings(unittest.TestCase):
         q = self.run_met({'met_warnings': {}}, met_feature(kinds=('RAIN', 'WIND'), start='2026-07-08T11:00:00Z',
                                                            end='2026-07-08T22:59:59Z'))
         self.assertIn('Yellow warning of rain and wind:', q[0]['text'])
-        self.assertIn('From 12 p.m. Wednesday 8 July to 11:59 p.m. Wednesday 8 July', q[0]['text'])
+        self.assertIn('From 12 p.m. Wednesday, 8 July to 11:59 p.m. Wednesday, 8 July', q[0]['text'])
 
     def test_hole_in_outline_excludes_brockley(self):
         hole = [[-0.1, 51.4], [0.0, 51.4], [0.0, 51.5], [-0.1, 51.5], [-0.1, 51.4]]
@@ -1700,7 +1700,7 @@ class TestPolice(unittest.TestCase):
         q = self.run_police(state)
         brockley = [i['text'] for i in q if i['ward'] == 'Brockley']
         self.assertEqual(brockley, [
-            "👮 Brockley Ward Panel Meeting: Wednesday 9 December, 7:00 p.m., Saint John's Vale London, SE8 4EA.",
+            "👮 Brockley Ward Panel Meeting: Wednesday, 9 December, 7:00 p.m., Saint John's Vale London, SE8 4EA.",
             '👮 Brockley ward police priorities, set 16 September:\n\n• Reduce violence in the Lewisham Way corridor.'
             '\n• Target shoplifters & repeat offenders.',
             '👮 Brockley ward, September 2026: 7 crimes and anti-social behaviour reports (6 in September 2025).'

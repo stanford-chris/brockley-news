@@ -1215,7 +1215,8 @@ def clock(iso):
 
 
 def long_day(d):
-    return f'{d:%A} {d.day} {d:%B}'
+    """'Monday, 30 November': a comma after the weekday, his call 29 November 2026."""
+    return f'{d:%A}, {d.day} {d:%B}'
 
 
 # Weather is a text post with no card, his call 28 November 2026, in the
@@ -1249,7 +1250,7 @@ def weather_item(now, fetcher=fetch):
     # first, the sky and the chance of rain on consecutive lines, "m.p.h.",
     # no "Brockley" after the date (the name and #Brockley carry it), and
     # "Forecast for Sunday, 29 November:" as the first line.
-    text = (f'Forecast for {day:%A}, {day.day} {day:%B}:\n\n'
+    text = (f'Forecast for {long_day(day)}:\n\n'
             f'🌡️ High {hi}°C, low {lo}°C\n'
             f'{weather_emoji(code)} {WMO.get(code, "Mixed weather")}\n'
             f'☔ {rain}% chance of rain\n'
