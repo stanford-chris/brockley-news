@@ -319,6 +319,61 @@ class TestLabelAndTags(unittest.TestCase):
         self.assertEqual([raw[f.index.byte_start:f.index.byte_end].decode() for f in facets],
                          ['#Ladywell', '#Lewisham'])
 
+    def test_news_without_a_line_posts_only_its_tags(self):
+        # His call 30 November 2026: no "Lewisham · Eastlondonlines" label.
+        item = {'kind': 'news', 'text': 'Lewisham · Eastlondonlines', 'tags': ['Lewisham'],
+                'outlet': 'Eastlondonlines'}
+        self.assertEqual(bp.post_text(item).build_text(), '#Lewisham')
+        item = dict(item, outlet='Greenwich Wire', text='Lewisham · Greenwich Wire')
+        self.assertEqual(bp.post_text(item).build_text(), 'via @greenwichwire.bsky.social\n#Lewisham')
+        item = dict(item, coverage=('Ladywell Live', 'https://example.com/x'))
+        self.assertEqual(bp.post_text(item).build_text(),
+                         'Covered by Ladywell Live\nvia @greenwichwire.bsky.social\n#Lewisham')
+
+
+class TestReplies(unittest.TestCase):
+    def note(self, uri, reason, text='', handle='reader.bsky.social', parent=None, subject=None):
+        from types import SimpleNamespace as NS     # Mock(parent=...) means something else
+        rec = NS(text=text, reply=NS(parent=NS(uri=parent)) if parent else None)
+        return NS(uri=uri, reason=reason, record=rec, reason_subject=subject,
+                  indexed_at='2026-11-30T10:00:00Z', author=NS(handle=handle, display_name='A Reader'))
+
+    def client(self, notes):
+        c = mock.Mock()
+        c.app.bsky.notification.list_notifications.return_value = mock.Mock(notifications=notes)
+        return c
+
+    def test_mails_replies_mentions_and_quotes_once(self):
+        notes = [self.note('at://did:plc:r/app.bsky.feed.post/1', 'reply', 'That date is wrong',
+                           parent='at://did:plc:bot/app.bsky.feed.post/9'),
+                 self.note('at://did:plc:r/app.bsky.feed.post/2', 'mention', 'hey @brockleybeat'),
+                 self.note('at://did:plc:r/app.bsky.feed.like/3', 'like'),
+                 self.note('at://did:plc:r/app.bsky.feed.post/4', 'reply', 'own thread', handle=bp.HANDLE)]
+        sent = []
+        send = lambda cmd, **kw: sent.append((cmd, kw['input'])) or mock.Mock(returncode=0)
+        state = {}
+        self.assertEqual(bp.check_replies(state, self.client(notes), send=send), 2)
+        self.assertEqual(sent[0][0][2], '[brockley beat] reply: 2 new')
+        body = sent[0][1]
+        self.assertIn('That date is wrong', body)
+        self.assertIn('https://bsky.app/profile/did:plc:r/post/1', body)
+        self.assertIn('about: https://bsky.app/profile/did:plc:bot/post/9', body)
+        self.assertNotIn('own thread', body)
+        self.assertEqual(bp.check_replies(state, self.client(notes), send=send), 0)
+        self.assertEqual(len(sent), 1)
+
+    def test_failed_mail_marks_nothing_seen(self):
+        notes = [self.note('at://did:plc:r/app.bsky.feed.post/1', 'quote', 'look')]
+        state = {}
+        send = lambda cmd, **kw: mock.Mock(returncode=1, stderr='smtp down')
+        self.assertEqual(bp.check_replies(state, self.client(notes), send=send, log=lambda m: None), 0)
+        self.assertNotIn('replies_seen', state)
+
+    def test_never_mails_outside_the_bot(self):
+        logged = []
+        self.assertEqual(bp.check_replies({}, self.client([]), log=logged.append), 0)
+        self.assertIn('NOT sent', logged[0])
+
 
 class TestPremises(unittest.TestCase):
     def test_street_from_address(self):

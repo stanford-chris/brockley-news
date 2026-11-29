@@ -1157,21 +1157,29 @@ def post_text(item):
     see reference_bsky_discovery_hashtag_feeds)."""
     from atproto import client_utils
     tb = client_utils.TextBuilder()
-    tb.text(item['text'])
+    # A news post with no Claude line carries no text of its own, only its
+    # tags (and any via/coverage line), his call 30 November 2026: the old
+    # "Lewisham · Eastlondonlines" label only repeated the card. item['text']
+    # keeps the label for logs and the review mail's list.
+    text = '' if item.get('kind') == 'news' and not item.get('ai') else item['text']
+    tb.text(text)
+    sep = '\n' if text else ''
     if item.get('coverage'):
         outlet, link = item['coverage']
-        tb.text('\nCovered by ')
+        tb.text(sep + 'Covered by ')
         tb.link(outlet, link)
+        sep = '\n'
     account = OUTLET_ACCOUNTS.get(item.get('outlet')) if item.get('kind') == 'news' else None
     if account:
-        tb.text('\nvia ')
+        tb.text(sep + 'via ')
         tb.mention('@' + account[0], account[1])
+        sep = '\n'
     # A Claude-written line says so on the post itself, his call 28 November
     # 2026: feed readers never see the bio. The label fallback and the food
     # premises posts are not A.I.-written and carry no marker.
     marker = AI_MARKER if item.get('ai') else ''
     if marker or item.get('tags'):
-        tb.text(('\n\n' if '\n' in item['text'] else '\n') + marker)
+        tb.text(('\n\n' if '\n' in text else sep) + marker)
     for i, tag in enumerate(item.get('tags', [])):
         if i or marker:
             tb.text(' ')
@@ -2891,6 +2899,59 @@ def reject_item(state, item, now):
                                        if p['fhrsid'] != item['fhrsid']]
 
 
+# Notifications that may carry a correction, his call 30 November 2026: the
+# bio asks readers to reply to a post with an error, so every reply, mention
+# and quote is mailed to him. Likes, follows and reposts are not.
+REPLY_REASONS = ('reply', 'mention', 'quote')
+REPLY_SUBJECT = '[brockley beat] reply'
+
+
+def post_web_url(uri):
+    """at://did/app.bsky.feed.post/rkey -> its bsky.app page (a DID works in place of a handle)."""
+    did, rkey = uri[len('at://'):].split('/')[0], uri.rsplit('/', 1)[-1]
+    return f'https://bsky.app/profile/{did}/post/{rkey}'
+
+
+def check_replies(state, client, send=subprocess.run, log=print):
+    """Mails him each reply, mention or quote not mailed before, and marks
+    them seen only if the mail went. Returns how many were mailed."""
+    if send is subprocess.run and Path(sys.argv[0]).name != 'brockley_post.py':
+        log('reply mail NOT sent: not running as brockley_post.py')
+        return 0
+    seen = set(state.get('replies_seen', []))
+    got = client.app.bsky.notification.list_notifications(params={'limit': 50}).notifications
+    new = [n for n in got if n.reason in REPLY_REASONS and n.uri not in seen
+           and n.author.handle != HANDLE]
+    if not new:
+        return 0
+    new.sort(key=lambda n: n.indexed_at)
+    lines = [f'{len(new)} new on Brockley Beat. A correction is fixed by deleting the post '
+             'and posting it again.', '']
+    for n in new:
+        who = f'{n.author.display_name} (@{n.author.handle})' if n.author.display_name else f'@{n.author.handle}'
+        what = {'reply': 'replied', 'mention': 'mentioned the account', 'quote': 'quoted a post'}[n.reason]
+        lines += [f'{who} {what}, {london_when(n.indexed_at)}:',
+                  '   ' + (getattr(n.record, 'text', '') or '(no text)'),
+                  f'   {post_web_url(n.uri)}']
+        reply = getattr(n.record, 'reply', None)
+        about = reply.parent.uri if reply else n.reason_subject
+        if about:
+            lines.append(f'   about: {post_web_url(about)}')
+        lines.append('')
+    try:
+        r = send([sys.executable, str(Path.home() / 'Scripts' / 'estate_mail.py'),
+                  f'{REPLY_SUBJECT}: {len(new)} new', '--plain'],
+                 input='\n'.join(lines), text=True, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f'reply mail not sent: {exc}')
+        return 0
+    if r.returncode != 0:
+        log(f'reply mail not sent: {(r.stderr or "").strip()[:200]}')
+        return 0
+    state['replies_seen'] = (state.get('replies_seen', []) + [n.uri for n in new])[-500:]
+    return len(new)
+
+
 def review_mail(state, new, now):
     """Mails every undecided draft, the new ones last, and holds the new ones
     only if the mail went: a failed mail leaves them to be drafted again."""
@@ -3082,6 +3143,16 @@ def main():
             new.append(item)
     if new and review_mail(state, new, now):
         print(f'held for review: {len(new)} new draft(s)')
+    # Replies may be corrections (the bio asks for them): mailed to him. A
+    # failure here never stops the run; unmailed replies are tried next run.
+    # Only the bot itself: a test driving main() must not log in or mail.
+    if Path(sys.argv[0]).name == 'brockley_post.py':
+        try:
+            mailed = check_replies(state, login())
+            if mailed:
+                print(f'mailed {mailed} new reply/mention/quote notification(s)')
+        except Exception as exc:
+            print(f'reply check failed: {type(exc).__name__}: {exc}')
     state['last_run_at'] = now.isoformat()
     save_state(state)
     return 0
