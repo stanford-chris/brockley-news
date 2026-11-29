@@ -1043,6 +1043,7 @@ class TestScheduled(unittest.TestCase):
         self.assertEqual((it['for'], it['draw']['flats'], it['draw']['houses']),
                          ('2026-08', (2, 450000), (1, 800000)))
         self.assertIn('Open Government Licence', it['card'][1])
+        self.assertNotIn('Flats', it['card'][1])
         self.assertIsNone(bp.property_item(NOW, lambda s, e: None))
         self.assertIsNone(bp.property_item(NOW, lambda s, e: []))
 

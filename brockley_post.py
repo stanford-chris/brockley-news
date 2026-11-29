@@ -1342,8 +1342,9 @@ def property_item(now, sales_for=se4_sales):
     lines += ['', f'🏢 Flats: {flats[0]}, median {money(flats[1])}',
               f'🏡 Houses: {houses[0]}, median {money(houses[1])}']
     text = '\n'.join(lines)
-    desc = (f'Flats: {flats[0]} at {money(flats[1])} median. Houses: {houses[0]} at {money(houses[1])}. '
-            f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
+    # The credit only: the figures are in the text and the picture already,
+    # his call 29 November 2026.
+    desc = (f'Sales registered so far. Contains HM Land Registry data © Crown copyright and database '
             f'right {now.year}, Open Government Licence v3.0.')
     return {'kind': 'property', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS,
             'url': PROPERTY_LINK, 'card': (f'Home sales in SE4, {label}', desc, ''),
