@@ -1178,7 +1178,11 @@ WEATHER_API = ('https://api.open-meteo.com/v1/forecast?latitude=51.462&longitude
                '&daily=weather_code,temperature_2m_max,temperature_2m_min,'
                'precipitation_probability_max,sunrise,sunset,wind_speed_10m_max'
                '&timezone=Europe%2FLondon&forecast_days=1&wind_speed_unit=mph')
-WEATHER_FROM_HOUR = 7            # the 7:07 run posts it, London time
+# 5:30 a.m. London, his call 29 November 2026 (it was the 7:07 run). The
+# job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the
+# two lands on 5:30 London in summer and winter alike; if both are missed
+# the next :07 run posts it. Weather posts outside POST_HOURS for this.
+WEATHER_FROM = (5, 30)           # London hour, minute
 WMO = {0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog',
        48: 'Freezing fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle',
        56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain',
@@ -1337,7 +1341,7 @@ def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_
     the queue when they are due and not already posted or in review."""
     london = now.astimezone(LONDON)
     today = london.date().isoformat()
-    if (london.hour >= WEATHER_FROM_HOUR and state.get('weather_for') != today
+    if ((london.hour, london.minute) >= WEATHER_FROM and state.get('weather_for') != today
             and f'weather:{today}' not in held):
         item = weather(now)
         if item and item['for'] == today:
@@ -2645,10 +2649,13 @@ def main():
         fresh = []
     else:
         drafts = []
-        fresh = queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours else []
+        fresh = (queue[:max(0, MAX_PER_RUN - len(approved))] if in_hours
+                 else [i for i in queue if i['kind'] == 'weather'][:1])
         add_lines(fresh, state.get('recent', []))
         add_coverage(fresh)
-    queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else [])
+    # The day's weather goes out before posting hours start (WEATHER_FROM).
+    early = [i for i in approved if i['kind'] == 'weather'][:1] + [i for i in fresh if i['kind'] == 'weather']
+    queue_now = urgent + ((approved[:MAX_PER_RUN] + fresh)[:MAX_PER_RUN] if in_hours else early[:1])
     if not in_hours and (approved or fresh or (queue and not reviewing)):
         print(f'{len(approved) + len(queue)} waiting; {hour}:00 in London is outside posting hours')
 

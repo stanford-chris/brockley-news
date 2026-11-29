@@ -11,7 +11,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | News | Hourly, as stories appear | One sentence written by Claude from the outlet's headline and summary, above the outlet's link card |
 | New food places | Hourly, as they appear | A premises new to the Food Standards Agency register in SE4, with a drawn street-plate card |
 | First hygiene rating | When it appears | A follow-up for a place announced while awaiting inspection |
-| Weather | Daily, first run from 7:00 London | The day's forecast as a text post with emoji lines, no card |
+| Weather | Daily, 5:30 a.m. London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
 | Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
@@ -28,7 +28,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings whose area covers Brockley |
 
-Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts and air pollution alerts are the exception: they go out at once, at any hour.
+Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts and air pollution alerts are the exception: they go out at once, at any hour. The daily weather is the other exception: it goes out at 5:30 a.m. London. The job runs at 13:30 and 14:30 Seoul as well as hourly at :07, so one of the two lands on 5:30 London in winter and in British summer time.
 
 ### News
 

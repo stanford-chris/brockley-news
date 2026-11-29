@@ -17,10 +17,25 @@
 		<string>/Library/Frameworks/Python.framework/Versions/3.13/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
 	</dict>
 	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Minute</key>
-		<integer>7</integer>
-	</dict>
+	<array>
+		<dict>
+			<key>Minute</key>
+			<integer>7</integer>
+		</dict>
+		<!-- 5:30 a.m. London for the weather: 14:30 Seoul in winter, 13:30 in British summer time -->
+		<dict>
+			<key>Hour</key>
+			<integer>13</integer>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>14</integer>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+	</array>
 	<key>StandardOutPath</key>
 	<string>/Users/christopherstanford/Library/Logs/brockleynews.log</string>
 	<key>StandardErrorPath</key>

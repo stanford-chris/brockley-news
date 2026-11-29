@@ -937,6 +937,24 @@ class TestReview(unittest.TestCase):
         send.assert_not_called()
         self.assertEqual(len(state['review']['approved']), 1)
 
+    def test_weather_posts_at_half_five_before_posting_hours(self):
+        half_five = datetime(2026, 12, 6, 5, 30, tzinfo=timezone.utc)
+        weather = {'kind': 'weather', 'for': '2026-12-06', 'text': 'x', 'tags': [], 'url': None}
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [], 'last_mail': None}}
+        send, _ = self.run_main(state, [news_item('Story', 'https://s'), dict(weather)], half_five)
+        self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['weather'])
+
+    def test_approved_weather_posts_before_posting_hours_in_review(self):
+        half_five = datetime(2026, 12, 1, 5, 30, tzinfo=timezone.utc)
+        weather = {'kind': 'weather', 'for': '2026-12-01', 'text': 'x', 'tags': [], 'url': None}
+        state = {'posted': {}, 'fsa_seen': [1], 'fsa_pending': [], 'recent': [],
+                 'review': {'held': {}, 'approved': [news_item('Approved', 'https://a'), weather],
+                            'last_mail': None}}
+        send, _ = self.run_main(state, [], half_five)
+        self.assertEqual([c.args[1]['kind'] for c in send.call_args_list], ['weather'])
+        self.assertEqual(len(state['review']['approved']), 1)
+
     def test_review_mail_covers_food_premises_drafts(self):
         _, state = bp.plan(None, [], {1: premise(1)}, NOW)
         queue, state = bp.plan(state, [], {1: premise(1), 2: premise(2, 'JOVA')}, NOW)
@@ -1048,10 +1066,14 @@ class TestScheduled(unittest.TestCase):
         return [i['kind'] for i in queue]
 
     def test_due_times(self):
-        early = datetime(2026, 12, 1, 6, 30, tzinfo=timezone.utc)
+        early = datetime(2026, 12, 1, 5, 29, tzinfo=timezone.utc)
+        half_five = datetime(2026, 12, 1, 5, 30, tzinfo=timezone.utc)
+        summer = datetime(2026, 7, 1, 4, 30, tzinfo=timezone.utc)     # 5:30 British summer time
         eight = datetime(2026, 12, 1, 8, 7, tzinfo=timezone.utc)
         ten = datetime(2026, 12, 1, 10, 7, tzinfo=timezone.utc)
         self.assertEqual(self.schedule({}, early), [])
+        self.assertEqual(self.schedule({}, half_five), ['weather'])
+        self.assertEqual(self.schedule({}, summer), ['weather'])
         self.assertEqual(self.schedule({}, eight), ['weather'])
         self.assertEqual(self.schedule({}, ten), ['property', 'weather'])
         self.assertEqual(self.schedule({'weather_for': '2026-12-01', 'property_for': '2026-08'}, ten), [])
