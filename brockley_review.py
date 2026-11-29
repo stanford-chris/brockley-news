@@ -17,9 +17,11 @@ held until decided; nothing he has not seen posts.
 
 Only REVIEWED_KINDS are held, his call 29 November 2026 (he goes to bed
 early in London's day, so overnight drafts waited half a day): news, whose
-line Claude writes; food premises openings and ratings; and reposts of other
-accounts. Every other kind is templated from its data and posts within
-posting hours as it would after the review week.
+line Claude writes; and food premises openings and ratings. Every other kind
+is templated from its data and posts within posting hours as it would after
+the review week. Reposts left the review on 30 November 2026, his call
+("reposts should go out immediately during the review period"): a
+Southeastern signalling fault at Lewisham sat in review for hours.
 """
 
 import base64
@@ -38,7 +40,7 @@ REVIEW_UNTIL = datetime(2026, 12, 5, tzinfo=ZoneInfo('Europe/London'))
 ESTATE_MAIL = Path.home() / 'Scripts' / 'estate_mail.py'
 SUBJECT = '[brockley beat] review'
 MAX_DRAFTS = 15                  # per mail; the rest wait for the next one
-REVIEWED_KINDS = ('news', 'opening', 'rating', 'repost')   # the rest skip review
+REVIEWED_KINDS = ('news', 'opening', 'rating')   # the rest skip review
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 

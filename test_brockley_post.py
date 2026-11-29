@@ -1280,6 +1280,10 @@ class TestReposts(unittest.TestCase):
         self.assertEqual(state['repost_done'], ['at://x/app.bsky.feed.post/a'])
         self.assertEqual((bp.card_fields(item), bp.card_image(item, '')), (('', '', ''), None))
 
+    def test_reposts_skip_the_review_week(self):
+        # His call, 30 November 2026: reposts go out at once during the review.
+        self.assertNotIn('repost', rv.REVIEWED_KINDS)
+
 
 class TestAir(unittest.TestCase):
     # NOW is 28 November 2026, 12:00 GMT.

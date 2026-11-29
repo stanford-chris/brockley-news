@@ -3003,8 +3003,8 @@ def main():
 
     drafts = []
     if reviewing:
-        # First week: news, food premises and reposts become drafts and post
-        # only once approved; the templated kinds go on as below, his call
+        # First week: news and food premises become drafts and post only
+        # once approved (reposts too until 30 November 2026); the templated kinds go on as below, his call
         # 29 November 2026 (rv.REVIEWED_KINDS).
         drafts = [i for i in queue if i['kind'] in rv.REVIEWED_KINDS][:rv.MAX_DRAFTS]
         add_lines(drafts, state.get('recent', []))
