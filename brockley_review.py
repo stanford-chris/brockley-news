@@ -43,7 +43,7 @@ def item_id(item):
     if item['kind'] == 'news':
         return 'news:' + item['keys'][0]
     if item['kind'] in ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
-                        'roadworks', 'police'):
+                        'roadworks', 'police', 'air'):
         return f'{item["kind"]}:{item["for"]}'
     return f'{item["kind"]}:{item["fhrsid"]}'
 
@@ -145,9 +145,9 @@ def mail(drafts, previews, send=subprocess.run, log=print):
     for i, (iid, item, body) in enumerate(drafts, 1):
         kind = {'news': f'News from {item.get("outlet", "")}', 'opening': 'New food place',
                 'rating': 'First hygiene rating', 'weather': f'Weather for {item.get("for")}',
-                'property': 'Monthly home sales', 'repost': 'Repost from Calico Libraries',
+                'property': 'Monthly home sales', 'repost': f'Repost from {item.get("name", "Calico Libraries")}',
                 'flood': 'Flood warning', 'metwarning': 'Met Office weather warning', 'planning': 'Weekly planning digest',
-                'windrush': 'Windrush line status', 'roadworks': 'Road works', 'police': 'Brockley ward police'}[item['kind']]
+                'windrush': 'Windrush line status', 'roadworks': 'Road works', 'police': 'Brockley ward police', 'air': 'Air pollution at Honor Oak Park'}[item['kind']]
         text += [f'{i}. {kind}', *['   ' + x for x in body.split('\n')], f'   {item.get("url") or "(no link)"}', '']
         pic = ''
         if previews.get(iid):

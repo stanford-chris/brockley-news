@@ -22,6 +22,18 @@ def fetcher_for(feeds):
     return lambda url, headers=(): feeds.get(url)
 
 
+def sources_off():
+    """Stubs the borough check and every source main() calls beyond the news
+    and food register, in one context: a with-statement nesting each patch
+    separately hit Python's limit of 20 blocks when the 9th source was added."""
+    import contextlib
+    stack = contextlib.ExitStack()
+    for name in ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
+                 'add_planning', 'add_windrush', 'add_roadworks', 'add_police'):
+        stack.enter_context(mock.patch.object(bp, name))
+    return stack
+
+
 LETTER = bp.FEEDS[0][1]
 STANDARD = 'https://www.standard.co.uk/news/london/rss'
 
@@ -740,7 +752,7 @@ class TestPostLines(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), mock.patch.object(bp, 'add_police'), \
+             sources_off(), \
              mock.patch.object(bp, 'plan', return_value=([dup], state)), \
              mock.patch.object(bp, 'add_lines'), \
              mock.patch.object(bp, 'save_state'), \
@@ -862,7 +874,7 @@ class TestReview(unittest.TestCase):
         with mock.patch.object(bp, 'collect_news', return_value=([], [])), \
              mock.patch.object(bp, 'current_premises', return_value={1: premise(1)}), \
              mock.patch.object(bp, 'load_state', return_value=state), \
-             mock.patch.object(bp, 'judge_borough'), mock.patch.object(bp, 'add_scheduled'), mock.patch.object(bp, 'add_reposts'), mock.patch.object(bp, 'add_floods'), mock.patch.object(bp, 'add_met_warnings'), mock.patch.object(bp, 'add_planning'), mock.patch.object(bp, 'add_windrush'), mock.patch.object(bp, 'add_roadworks'), mock.patch.object(bp, 'add_police'), \
+             sources_off(), \
              mock.patch.object(bp, 'plan', return_value=(queue, state)), \
              mock.patch.object(bp, 'add_lines'), mock.patch.object(bp, 'add_coverage'), \
              mock.patch.object(bp, 'save_state', side_effect=save), \
@@ -1075,51 +1087,84 @@ class TestScheduled(unittest.TestCase):
         self.assertEqual((state['review']['approved'], state['weather_for']), ([], '2026-11-29'))
 
 
-class TestCalicoReposts(unittest.TestCase):
+class TestReposts(unittest.TestCase):
     SINCE = '2026-11-28T12:00:00+00:00'
+    BOTH = {'calicolibraries.com': SINCE, 'transpontine.bsky.social': SINCE}
 
-    def feed(self, *posts):
+    def feed(self, *posts, who='calico'):
         import json
         out = []
         for uri, when, text, *reason in posts:
-            entry = {'post': {'uri': f'at://did:plc:calico/app.bsky.feed.post/{uri}', 'cid': 'cid' + uri,
+            entry = {'post': {'uri': f'at://did:plc:{who}/app.bsky.feed.post/{uri}', 'cid': 'cid' + uri,
                               'record': {'createdAt': when, 'text': text}}}
             if reason:
                 entry['reason'] = {'$type': 'app.bsky.feed.defs#reasonRepost'}
             out.append(entry)
-        return lambda url: json.dumps({'feed': list(reversed(out))})
+        return json.dumps({'feed': list(reversed(out))})
+
+    def feeds(self, calico='{"feed": []}', transpontine='{"feed": []}'):
+        return lambda url: calico if 'calicolibraries' in url else transpontine
 
     def test_first_check_records_time_and_reposts_nothing(self):
         state, queue = {}, []
         bp.add_reposts(state, queue, NOW, set(), fetcher=lambda url: self.fail('fetched'))
-        self.assertEqual((queue, state['calico_since']), ([], NOW.isoformat()))
+        self.assertEqual((queue, state['repost_since']),
+                         ([], {h: NOW.isoformat() for h in bp.REPOSTS}))
+
+    def test_new_account_seeds_alone(self):
+        state, queue = {'repost_since': {'calicolibraries.com': self.SINCE}}, []
+        calico = self.feed(('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed on Monday'))
+        bp.add_reposts(state, queue, NOW, set(), fetcher=lambda url: (
+            calico if 'calicolibraries' in url else self.fail('fetched transpontine')))
+        self.assertEqual([i['name'] for i in queue], ['Calico Libraries'])
+        self.assertEqual(state['repost_since']['transpontine.bsky.social'], NOW.isoformat())
 
     def test_only_new_crofton_park_posts(self):
-        state, queue = {'calico_since': self.SINCE}, []
-        bp.add_reposts(state, queue, NOW, set(), fetcher=self.feed(
+        state, queue = {'repost_since': dict(self.BOTH)}, []
+        bp.add_reposts(state, queue, NOW, set(), fetcher=self.feeds(calico=self.feed(
             ('old', '2026-11-20T10:00:00Z', 'Zines at Crofton Park Library'),
             ('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed on Monday'),
             ('b', '2026-11-29T11:00:00Z', 'New books at Forest Hill'),
             ('c', '2026-11-29T12:00:00Z', 'Crofton Park book club', 'repost'),
-            ('d', '2026-11-30T09:00:00Z', 'Book club at crofton  park tonight')))
+            ('d', '2026-11-30T09:00:00Z', 'Book club at crofton  park tonight'))))
         self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['a', 'd'])
         self.assertEqual(queue[0]['url'], 'https://bsky.app/profile/calicolibraries.com/post/a')
         self.assertTrue(queue[0]['text'].startswith('Repost of Calico Libraries (@calicolibraries.com):'))
         self.assertEqual(rv.item_id(queue[0]), 'repost:' + queue[0]['for'])
 
+    def test_transpontine_posts_naming_the_area(self):
+        state, queue = {'repost_since': dict(self.BOTH)}, []
+        bp.add_reposts(state, queue, NOW, set(), fetcher=self.feeds(transpontine=self.feed(
+            ('a', '2026-11-29T10:00:00Z', 'New track namechecks barbers at Brockley cross'),
+            ('b', '2026-11-29T11:00:00Z', 'Critical Mass on New Cross Road tonight'),
+            ('c', '2026-11-29T12:00:00Z', 'Telegraph Hill Festival events this month'),
+            ('d', '2026-11-29T13:00:00Z', 'Brockley Max is back', 'repost'),
+            ('e', '2026-11-29T14:00:00Z', 'Gig at the Rivoli in Crofton Park'), who='tp')))
+        self.assertEqual([i['for'].rsplit('/', 1)[1] for i in queue], ['a', 'c', 'e'])
+        self.assertEqual(queue[0]['url'], 'https://bsky.app/profile/transpontine.bsky.social/post/a')
+        self.assertTrue(queue[0]['text'].startswith('Repost of Transpontine (@transpontine.bsky.social):'))
+        self.assertEqual({i['name'] for i in queue}, {'Transpontine'})
+
     def test_done_and_held_are_skipped(self):
         uri = 'at://did:plc:calico/app.bsky.feed.post/a'
-        feed = self.feed(('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed'))
-        for state, held in (({'calico_since': self.SINCE, 'calico_done': [uri]}, set()),
-                            ({'calico_since': self.SINCE}, {'repost:' + uri})):
+        feed = self.feeds(calico=self.feed(('a', '2026-11-29T10:00:00Z', 'Crofton Park Library closed')))
+        for state, held in (({'repost_since': dict(self.BOTH), 'repost_done': [uri]}, set()),
+                            ({'repost_since': dict(self.BOTH)}, {'repost:' + uri})):
             queue = []
             bp.add_reposts(state, queue, NOW, held, fetcher=feed)
             self.assertEqual(queue, [])
 
     def test_unreadable_feed_queues_nothing(self):
         queue = []
-        bp.add_reposts({'calico_since': self.SINCE}, queue, NOW, set(), fetcher=lambda url: None)
+        bp.add_reposts({'repost_since': dict(self.BOTH)}, queue, NOW, set(), fetcher=lambda url: None)
         self.assertEqual(queue, [])
+
+    def test_one_unreadable_feed_does_not_stop_the_other(self):
+        queue = []
+        tp = self.feed(('a', '2026-11-29T10:00:00Z', 'Hilly Fields stone circle at dawn'), who='tp')
+        bp.add_reposts({'repost_since': dict(self.BOTH)}, queue, NOW, set(),
+                       fetcher=self.feeds(calico=None, transpontine=tp))
+        self.assertEqual([i['name'] for i in queue], ['Transpontine'])
 
     def test_send_reposts_and_marks_done(self):
         item = {'kind': 'repost', 'for': 'at://x/app.bsky.feed.post/a', 'cid': 'c1', 'text': 't', 'tags': []}
@@ -1129,8 +1174,92 @@ class TestCalicoReposts(unittest.TestCase):
         client.send_post.assert_not_called()
         state = {'posted': {}}
         bp.mark_posted(state, item, NOW)
-        self.assertEqual(state['calico_done'], ['at://x/app.bsky.feed.post/a'])
+        self.assertEqual(state['repost_done'], ['at://x/app.bsky.feed.post/a'])
         self.assertEqual((bp.card_fields(item), bp.card_image(item, '')), (('', '', ''), None))
+
+
+class TestAir(unittest.TestCase):
+    # NOW is 28 November 2026, 12:00 GMT.
+    def reading(self, *species, bulletin='2026-11-28 11:00:00', key='species'):
+        import json
+        sp = [{'@SpeciesName': name, '@SpeciesCode': name[:4], '@AirQualityIndex': str(i),
+               '@AirQualityBand': band} for name, i, band in species]
+        return json.dumps({'HourlyAirQualityIndex': {'LocalAuthority': {'Site': {
+            '@SiteCode': 'HP1', '@BulletinDate': bulletin, key: sp}}}})
+
+    def run_air(self, state, text, now=NOW, held=()):
+        queue = []
+        bp.add_air(state, queue, now, set(held), fetcher=lambda url: text)
+        return queue
+
+    LOW = (('Nitrogen Dioxide', 1, 'Low'), ('PM2.5 Particulate', 3, 'Low'))
+    MODERATE = (('Nitrogen Dioxide', 2, 'Low'), ('PM2.5 Particulate', 5, 'Moderate'))
+
+    def test_reading_takes_the_worst_and_skips_no_data(self):
+        r = bp.air_reading(self.reading(('Ozone', 2, 'Low'), ('PM10 Particulate', 0, 'No data'),
+                                        ('PM2.5 Particulate', 4, 'Moderate'), key='Species'), NOW)
+        self.assertEqual((r['band'], r['index'], r['pollutants']), ('Moderate', 4, ['PM2.5 Particulate']))
+        self.assertIsNone(bp.air_reading(self.reading(('PM10 Particulate', 0, 'No data')), NOW))
+        self.assertIsNone(bp.air_reading('<html>', NOW))
+        self.assertIsNone(bp.air_reading(self.reading(*self.LOW, bulletin='2026-11-28 04:00:00'), NOW))
+
+    def test_first_check_records_and_posts_nothing(self):
+        state = {}
+        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE)), [])
+        self.assertEqual(state['air'], {'band': 'Moderate', 'low_since': None})
+
+    def test_rise_posts_once(self):
+        state = {'air': {'band': 'Low', 'low_since': None}}
+        q = self.run_air(state, self.reading(*self.MODERATE))
+        self.assertEqual(len(q), 1)
+        self.assertEqual(q[0]['text'], '🟠 Air pollution at Honor Oak Park is Moderate, index 5 of 10, '
+                                       'from PM2.5 Particulate.\n\nLondon Air')
+        self.assertEqual(q[0]['url'], bp.AIR_LINK)
+        self.assertIn('air', bp.URGENT_KINDS)
+        self.assertEqual(rv.item_id(q[0]), 'air:' + q[0]['for'])
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE)), [])
+
+    def test_higher_band_posts_again_and_a_fall_to_moderate_does_not(self):
+        state = {'air': {'band': 'Moderate', 'low_since': None}}
+        q = self.run_air(state, self.reading(('PM2.5 Particulate', 8, 'High'), ('PM10 Particulate', 8, 'High')))
+        self.assertTrue(q[0]['text'].startswith('🔴 Air pollution at Honor Oak Park is High, index 8 of 10, '
+                                                'from PM2.5 Particulate and PM10 Particulate.'))
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE)), [])
+        self.assertEqual(state['air']['band'], 'High')
+
+    def test_back_to_low_waits_and_a_flicker_resets(self):
+        state = {'air': {'band': 'Moderate', 'low_since': None}}
+        self.assertEqual(self.run_air(state, self.reading(*self.LOW)), [])
+        self.assertEqual(state['air']['low_since'], NOW.isoformat())
+        later = NOW + timedelta(hours=1)
+        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE, bulletin='2026-11-28 12:00:00'), later), [])
+        self.assertIsNone(state['air']['low_since'])
+        t = NOW + timedelta(hours=2)
+        self.assertEqual(self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 13:00:00'), t), [])
+        t2 = t + timedelta(hours=bp.AIR_CLEAR_HOURS)
+        q = self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 16:00:00'), t2)
+        self.assertEqual(q[0]['text'], '✅ Air pollution at Honor Oak Park is back to Low.\n\nLondon Air')
+        bp.mark_posted(state, q[0], t2)
+        self.assertEqual(state['air'], {'band': 'Low', 'low_since': None})
+        self.assertEqual(self.run_air(state, self.reading(*self.LOW, bulletin='2026-11-28 17:00:00'),
+                                      t2 + timedelta(hours=1)), [])
+
+    def test_low_when_nothing_announced_posts_nothing(self):
+        state = {'air': {'band': 'Low', 'low_since': None}}
+        self.assertEqual(self.run_air(state, self.reading(*self.LOW)), [])
+        self.assertIsNone(state['air']['low_since'])
+
+    def test_unreadable_changes_nothing(self):
+        state = {'air': {'band': 'Moderate', 'low_since': None}}
+        self.assertEqual(self.run_air(state, None), [])
+        self.assertEqual(state['air'], {'band': 'Moderate', 'low_since': None})
+
+    def test_held_draft_not_queued_again(self):
+        state = {'air': {'band': 'Low', 'low_since': None}}
+        item = bp.air_item(bp.air_reading(self.reading(*self.MODERATE), NOW))
+        self.assertEqual(self.run_air(state, self.reading(*self.MODERATE), held={'air:' + item['for']}), [])
 
 
 class TestFloods(unittest.TestCase):

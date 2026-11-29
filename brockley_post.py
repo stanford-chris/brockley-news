@@ -885,11 +885,13 @@ def mark_posted(state, item, now):
     elif item['kind'] in ('weather', 'property'):
         state[item['kind'] + '_for'] = item['for']
     elif item['kind'] == 'repost':
-        state.setdefault('calico_done', []).append(item['for'])
+        state.setdefault('repost_done', []).append(item['for'])
     elif item['kind'] == 'flood':
         state.setdefault('floods', {})[item['area']] = item['level']
     elif item['kind'] == 'metwarning':
         state.setdefault('met_warnings', {})[item['id']] = item['colour']
+    elif item['kind'] == 'air':
+        state['air'] = {'band': item['band'], 'low_since': None}
     elif item['kind'] == 'windrush':
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
     elif item['kind'] == 'roadworks':
@@ -1309,46 +1311,60 @@ def add_scheduled(state, queue, now, held, weather=weather_item, homes=property_
             print('home sales unreadable or empty')
 
 
-# -- reposts of Calico Libraries -------------------------------------------------
+# -- reposts of local accounts ---------------------------------------------------
+# Plain reposts of other accounts' posts that name the area: their words,
+# credited, no A.I. Replies and their own reposts are skipped. The first check
+# of each account records the time and reposts nothing, so launch day is not a
+# run of old posts.
 # Calico Libraries (@calicolibraries.com) runs Crofton Park Library, the
-# nearest to Brockley; he pointed it out 28 November 2026 and chose plain
-# reposts of its posts that name Crofton Park: their words, credited, no A.I.
-# About 6 such posts from June to November 2026 (zines, book club, closures).
-# Replies and their own reposts are skipped. The first check records the
-# time and reposts nothing, so launch day is not a run of old posts.
-CALICO = 'calicolibraries.com'
-CALICO_FEED = ('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed'
-               f'?actor={CALICO}&limit=30&filter=posts_no_replies')
-CALICO_RE = re.compile(r'\bCrofton\s+Park\b', re.I)
+# nearest to Brockley; he pointed it out 28 November 2026 and chose reposts of
+# its posts that name Crofton Park. About 6 such posts from June to November 2026
+# (zines, book club, closures).
+# Transpontine (@transpontine.bsky.social), a New Cross and Deptford
+# history and culture account, his pick 29 November 2026: posts naming the
+# Brockley area (PLACE_RE, the same list as the news). 9 of its 88 own posts
+# from August 2025 to November 2026 matched (two local music videos, the
+# Telegraph Hill Festival and book sale, the Rivoli in Crofton Park, his own book
+# on sale at Crofton Books).
+REPOSTS = {                      # handle: (name, what a post must match)
+    'calicolibraries.com': ('Calico Libraries', re.compile(r'\bCrofton\s+Park\b', re.I)),
+    'transpontine.bsky.social': ('Transpontine', PLACE_RE),
+}
+REPOST_FEED = ('https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed'
+               '?actor={}&limit=30&filter=posts_no_replies')
 
 
-def bsky_web_url(uri):
+def bsky_web_url(uri, handle):
     """at://did/app.bsky.feed.post/rkey -> https://bsky.app/profile/<handle>/post/rkey"""
-    return f'https://bsky.app/profile/{CALICO}/post/{uri.rsplit("/", 1)[-1]}'
+    return f'https://bsky.app/profile/{handle}/post/{uri.rsplit("/", 1)[-1]}'
 
 
 def add_reposts(state, queue, now, held, fetcher=fetch):
-    """Queues Calico posts naming Crofton Park made since the first check."""
-    if 'calico_since' not in state:
-        state['calico_since'] = now.isoformat()
-        print('Calico Libraries: first check, recorded the time, reposting nothing')
-        return
-    try:
-        feed = json.loads(fetcher(CALICO_FEED))['feed']
-    except (TypeError, ValueError, KeyError):
-        print('Calico Libraries feed unreadable')
-        return
-    done = set(state.get('calico_done', []))
-    for entry in reversed(feed):                      # oldest first
-        post = entry.get('post') or {}
-        record = post.get('record') or {}
-        uri, cid, text = post.get('uri'), post.get('cid'), record.get('text', '')
-        if (entry.get('reason') or not uri or not cid or uri in done
-                or f'repost:{uri}' in held or record.get('createdAt', '') <= state['calico_since']
-                or not CALICO_RE.search(text)):
+    """Queues each watched account's posts that match its filter and were
+    made since that account's first check."""
+    since_all = state.setdefault('repost_since', {})
+    done = set(state.get('repost_done', []))
+    for handle, (name, pattern) in REPOSTS.items():
+        if handle not in since_all:
+            since_all[handle] = now.isoformat()
+            print(f'{name}: first check, recorded the time, reposting nothing')
             continue
-        queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'url': bsky_web_url(uri),
-                      'text': f'Repost of Calico Libraries (@{CALICO}):\n\n{text}', 'tags': []})
+        try:
+            feed = json.loads(fetcher(REPOST_FEED.format(handle)))['feed']
+        except (TypeError, ValueError, KeyError):
+            print(f'{name} feed unreadable')
+            continue
+        for entry in reversed(feed):                      # oldest first
+            post = entry.get('post') or {}
+            record = post.get('record') or {}
+            uri, cid, text = post.get('uri'), post.get('cid'), record.get('text', '')
+            if (entry.get('reason') or not uri or not cid or uri in done
+                    or f'repost:{uri}' in held or record.get('createdAt', '') <= since_all[handle]
+                    or not pattern.search(text)):
+                continue
+            queue.append({'kind': 'repost', 'for': uri, 'cid': cid, 'name': name,
+                          'url': bsky_web_url(uri, handle),
+                          'text': f'Repost of {name} (@{handle}):\n\n{text}', 'tags': []})
 
 
 # -- flood warnings ----------------------------------------------------------------
@@ -1927,7 +1943,7 @@ def add_police(state, queue, now, held, fetcher=fetch, poster=police_post):
 MET_WARNINGS_RSS = 'https://www.metoffice.gov.uk/public/data/PWSCache/WarningsRSS/Region/se'
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
-URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks')
+URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air')
 _DAYS = {'Mon': 'Monday', 'Tue': 'Tuesday', 'Wed': 'Wednesday', 'Thu': 'Thursday', 'Fri': 'Friday',
          'Sat': 'Saturday', 'Sun': 'Sunday'}
 _MONTHS = {m[:3]: m for m in ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
@@ -2023,13 +2039,104 @@ def add_met_warnings(state, queue, now, held, fetcher=fetch):
             queue.insert(0, item)
 
 
+# -- air pollution at Honor Oak Park ------------------------------------------------
+# His pick, 29 November 2026: London Air's hourly index for its Honor Oak
+# Park site (HP1, Lewisham's only open site, about 1.5 km south of Brockley
+# station). The index runs 1 to 10 in four bands, Low, Moderate, High and Very
+# High; the worst pollutant sets it. A post goes out when the band rises to
+# Moderate or worse past the last one announced, and one "back to Low" once it
+# has read Low for AIR_CLEAR_HOURS, so an index that flickers between 3 and 4
+# does not post every hour. A fall from High to Moderate posts nothing. The
+# text is templated from the data, so it skips the review and posting hours,
+# like the weather warnings. The first check records the band and posts
+# nothing. London Air's API terms are the Open Government Licence v2.0
+# (linked from londonair.org.uk/LondonAir/API, checked 29 November 2026).
+AIR_API = 'https://api.erg.ic.ac.uk/AirQuality/Hourly/MonitoringIndex/SiteCode=HP1/Json'
+AIR_LINK = 'https://www.londonair.org.uk/london/asp/publicdetails.asp?site=HP1'
+AIR_BANDS = ('Low', 'Moderate', 'High', 'Very High')
+AIR_EMOJI = {'Moderate': '🟠', 'High': '🔴', 'Very High': '🟣'}
+AIR_CLEAR_HOURS = 3
+AIR_STALE_HOURS = 6              # a bulletin older than this is not read
+
+
+def air_reading(text, now):
+    """{'band', 'index', 'pollutants', 'bulletin'} for the worst pollutant at
+    HP1, or None if unreadable, stale or without a measured value. The
+    bulletin time is London's (01:00 at 02:30 GMT on 29 November 2026)."""
+    try:
+        site = json.loads(text)['HourlyAirQualityIndex']['LocalAuthority']['Site']
+        bulletin = datetime.strptime(site['@BulletinDate'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=LONDON)
+    except (TypeError, ValueError, KeyError):
+        return None
+    if now - bulletin > timedelta(hours=AIR_STALE_HOURS):
+        return None
+    species = site.get('species') or site.get('Species') or []
+    species = [species] if isinstance(species, dict) else species
+    readings = []
+    for sp in species:
+        try:
+            index = int(sp['@AirQualityIndex'])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if sp.get('@AirQualityBand') in AIR_BANDS and index > 0:
+            readings.append((index, sp['@AirQualityBand'],
+                             sp.get('@SpeciesName') or sp.get('@SpeciesDescription') or sp.get('@SpeciesCode', '')))
+    if not readings:
+        return None
+    worst = max(r[0] for r in readings)
+    top = [r for r in readings if r[0] == worst]
+    return {'index': worst, 'band': top[0][1], 'pollutants': [r[2] for r in top],
+            'bulletin': bulletin.isoformat()}
+
+
+def air_item(r):
+    if r['band'] == 'Low':
+        text = '✅ Air pollution at Honor Oak Park is back to Low.\n\nLondon Air'
+    else:
+        text = (f"{AIR_EMOJI[r['band']]} Air pollution at Honor Oak Park is {r['band']}, "
+                f"index {r['index']} of 10, from {' and '.join(r['pollutants'])}.\n\nLondon Air")
+    return {'kind': 'air', 'for': f"{r['band']}:{r['bulletin']}", 'band': r['band'], 'text': fit(text),
+            'tags': ['Lewisham'], 'url': AIR_LINK,
+            'card': ('Lewisham - Honor Oak Park: London Air',
+                     'Hourly air quality at the Honor Oak Park monitoring site. '
+                     'Contains public sector information licensed under the Open Government Licence v2.0.', '')}
+
+
+def add_air(state, queue, now, held, fetcher=fetch):
+    """Queues a post when HP1's band rises past the one last announced, or
+    has been back to Low for AIR_CLEAR_HOURS after an announced rise."""
+    r = air_reading(fetcher(AIR_API), now)
+    if r is None:
+        print('London Air: Honor Oak Park unreadable or out of date')
+        return
+    if 'air' not in state:
+        state['air'] = {'band': r['band'], 'low_since': None}
+        print(f"London Air: first check, recorded {r['band']}, posting nothing")
+        return
+    air = state['air']
+    rank, announced = AIR_BANDS.index(r['band']), AIR_BANDS.index(air['band'])
+    if rank > announced:
+        air['low_since'] = None
+        item = air_item(r)
+    elif r['band'] == 'Low' and announced > 0:
+        air['low_since'] = air.get('low_since') or now.isoformat()
+        if now - datetime.fromisoformat(air['low_since']) < timedelta(hours=AIR_CLEAR_HOURS):
+            return
+        item = air_item(r)
+    else:
+        air['low_since'] = None
+        return
+    if f'air:{item["for"]}' not in held:
+        queue.insert(0, item)
+
+
 def reject_item(state, item, now):
     """A draft he rejected in review: recorded so it never comes back. A
     rejected story is remembered like a posted one, so another outlet's
     version of it is caught as a duplicate; a rejected opening is not
     followed for its first rating."""
     if item['kind'] in ('news', 'weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush',
-                        'roadworks', 'police'):
+                        'roadworks', 'police', 'air'):
         mark_posted(state, item, now)
     elif item['kind'] == 'opening':
         state['fsa_pending'] = [p for p in state['fsa_pending'] if p['fhrsid'] != item['fhrsid']]
@@ -2139,6 +2246,7 @@ def main():
         add_reposts(state, queue, now, held)
         add_floods(state, queue, now, held)
         add_met_warnings(state, queue, now, held)
+        add_air(state, queue, now, held)
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
         add_roadworks(state, queue, now, held)
@@ -2152,7 +2260,8 @@ def main():
     # and the text is the Environment Agency's own, not A.I.
     # Met Office weather warnings join them, his call 28 November 2026
     # ("similar to flood warnings"); the text is the Met Office's own. So do
-    # TfL's line disruptions and road works, his call the same day.
+    # TfL's line disruptions and road works, his call the same day. London
+    # Air's Honor Oak Park alerts join them, 29 November 2026.
     urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
     queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
 
