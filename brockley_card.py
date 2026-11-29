@@ -81,18 +81,17 @@ EXTRA_CSS = """
 
 
 def property_html(info):
-    """info: {period, n, median, flats, houses, n0, median0} with flats and
-    houses as (count, median or None)."""
+    """info: {period, n, median}; the rest of the draw dict is ignored."""
     e = html.escape
+    # The headline only, his call 29 November 2026: the flats, houses and
+    # year-earlier figures are in the post text, which screen readers get
+    # (a link card's picture has no alt text).
     money = lambda v: f'£{v:,}' if v else '–'
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}{EXTRA_CSS}</style></head><body>'
             f'<div class="tag">HOME SALES IN SE4 · {e(info["period"].upper())}</div>'
             f'<div class="big" style="font-size:130px">{money(info["median"])}</div>'
             f'<div class="sub">median price, {info["n"]} sales</div>'
-            f'<div class="rows">Flats: {info["flats"][0]} at {money(info["flats"][1])}<br>'
-            f'Houses: {info["houses"][0]} at {money(info["houses"][1])}</div>'
             f'<div class="plate"><div><span>SE4</span></div></div>'
-            f'<div class="side">A year earlier<br><b>{info["n0"]} sales at {money(info["median0"])}</b></div>'
             f'</body></html>')
 
 
