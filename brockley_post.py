@@ -919,6 +919,8 @@ def mark_posted(state, item, now):
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
+    elif item['kind'] == 'rescue':
+        state['rescues'] = sorted(set(state.get('rescues', [])) | {item['for']})
     elif item['kind'] == 'buses':
         state['buses'] = sorted(set(state.get('buses', [])) | {item['for']})
     elif item['kind'] == 'southern':
@@ -1023,11 +1025,11 @@ def login(retries=4, client_class=None, password_for=None, session_path=None):
 # with a link belongs in one of them: 'air' was missed on 29 November 2026 and
 # would have crashed at its first post (TestCardKinds).
 TEMPLATED_CARD = ('property', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks', 'police', 'air',
-                  'fixmystreet', 'southern', 'thames', 'buses')
+                  'fixmystreet', 'southern', 'thames', 'buses', 'rescue')
 PHOTO_CARD = ('inaturalist', 'geograph')
 # Kinds identified by their 'for' key in review ids and rejections.
 KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning', 'windrush', 'roadworks',
-               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph', 'southern', 'thames', 'buses')
+               'police', 'air', 'fixmystreet', 'inaturalist', 'geograph', 'southern', 'thames', 'buses', 'rescue')
 
 
 def card_fields(item, fetcher=fetch):
@@ -1791,6 +1793,97 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
         if f'windrush:{key}' not in held:
             queue.insert(0, item)
+
+
+# -- fire brigade animal rescues -------------------------------------------------
+# His pick, 29 November 2026, from a sweep of the London Datastore. London Fire
+# Brigade publishes every animal rescue it attends, monthly, under the Open
+# Government Licence v3.0, each with its ward and a crew description (the file
+# ran to 31 October 2026 that day). In the four wards there were 14 in 2023, 9
+# in 2024, 12 in 2025 and 9 to the end of October 2026, so about one post a
+# month, each up to a month after the rescue. The file's address is looked up
+# from the dataset each time, since its name carries an id. Posts give the ward
+# and date, never the street, and only the first clause of the description:
+# the rest is crews' notes ("caller will meet you", "flat C"). A rescue whose
+# description is "Redacted" (about a third) is recorded and not posted, as is
+# one more than RESCUE_DAYS old. Checked once a day from RESCUE_FROM_HOUR,
+# through the review and posting hours. The first check records everything.
+RESCUE_DATASET = 'https://data.london.gov.uk/api/action/package_show?id=2ogkn'
+RESCUE_LINK = 'https://data.london.gov.uk/dataset/2ogkn'
+RESCUE_WARDS = ('BROCKLEY', 'CROFTON PARK', 'LADYWELL', 'TELEGRAPH HILL')
+RESCUE_FROM_HOUR = 10
+RESCUE_DAYS = 90
+RESCUE_CREDIT = 'London Fire Brigade data, Open Government Licence'
+
+
+def rescue_description(text):
+    """'KITTEN TRAPPED IN ENGINE OF CAR - OWNER ON SCENE' -> 'kitten trapped in engine of car'."""
+    first = re.split(r'\s{2,}|\s-\s|\*{2,}', ' '.join((text or '').split(' ')).strip())[0]
+    return ' '.join(first.split()).lower().rstrip(' .,-')
+
+
+def fetch_rescues(fetcher=fetch):
+    """[{id, when, ward, text}] for the four wards; ValueError if unreadable."""
+    import io
+    import openpyxl
+    try:
+        res = json.loads(fetcher(RESCUE_DATASET))['result']['resources']
+        url = next(r['url'] for r in res if 'xlsx' in r['url'].lower())
+    except (TypeError, ValueError, KeyError, StopIteration) as e:
+        raise ValueError(f'dataset: {e}') from e
+    data = fetcher(url, binary=True)
+    if not data:
+        raise ValueError('file unreadable')
+    try:
+        rows = openpyxl.load_workbook(io.BytesIO(data), read_only=True).worksheets[0].iter_rows(values_only=True)
+        head = list(next(rows))
+        ix = {k: head.index(k) for k in ('IncidentNumber', 'DateTimeOfCall', 'Borough', 'Ward', 'FinalDescription')}
+    except Exception as e:                       # a changed or broken file
+        raise ValueError(f'file: {type(e).__name__}') from e
+    out = []
+    for r in rows:
+        if str(r[ix['Borough']]).upper() != 'LEWISHAM' or str(r[ix['Ward']]).upper() not in RESCUE_WARDS:
+            continue
+        when = r[ix['DateTimeOfCall']]
+        if not isinstance(when, datetime):
+            try:
+                when = datetime.fromisoformat(str(when))
+            except ValueError:
+                continue
+        out.append({'id': str(r[ix['IncidentNumber']]), 'when': when, 'ward': str(r[ix['Ward']]).title(),
+                    'text': str(r[ix['FinalDescription']] or '')})
+    return out
+
+
+def add_rescues(state, queue, now, held, fetcher=fetch):
+    """Once a day: a post for each new animal rescue in the four wards."""
+    london = now.astimezone(LONDON)
+    today = london.date().isoformat()
+    if london.hour < RESCUE_FROM_HOUR or state.get('rescues_checked') == today:
+        return
+    try:
+        rescues = fetch_rescues(fetcher)
+    except ValueError as e:
+        print(f'animal rescues unreadable ({e})')
+        return
+    state['rescues_checked'] = today
+    if 'rescues' not in state:
+        state['rescues'] = sorted(r['id'] for r in rescues)
+        print(f'animal rescues: first check, recorded {len(rescues)}, posting nothing')
+        return
+    done = set(state['rescues'])
+    for r in sorted(rescues, key=lambda r: r['when']):
+        if r['id'] in done or f'rescue:{r["id"]}' in held:
+            continue
+        what = rescue_description(r['text'])
+        if what in ('', 'redacted') or (london.date() - r['when'].date()).days > RESCUE_DAYS:
+            state['rescues'].append(r['id'])                    # recorded, never posted
+            continue
+        queue.append({'kind': 'rescue', 'for': r['id'], 'tags': SCHEDULED_TAGS, 'url': RESCUE_LINK,
+                      'text': fit(f'🚒 Fire brigade animal rescue, {r["ward"]}, {long_day(r["when"])}: '
+                                  f'{what}.\n\n{RESCUE_CREDIT}'),
+                      'card': ('London Fire Brigade animal rescues',
+                               f'{RESCUE_CREDIT} v3.0. Ward and date only.', '')})
 
 
 # -- buses -----------------------------------------------------------------------
@@ -2841,6 +2934,7 @@ def main():
         add_windrush(state, queue, now, held)
         add_southern(state, queue, now, held)
         add_buses(state, queue, now, held)
+        add_rescues(state, queue, now, held)
         add_thames(state, queue, now, held)
         add_roadworks(state, queue, now, held)
         add_police(state, queue, now, held)

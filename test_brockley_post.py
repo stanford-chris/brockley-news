@@ -36,7 +36,7 @@ def sources_off():
 
 SOURCES_OFF = ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
                'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies',
-               'add_southern', 'add_thames', 'add_buses')
+               'add_southern', 'add_thames', 'add_buses', 'add_rescues')
 
 
 LETTER = bp.FEEDS[0][1]
@@ -2207,6 +2207,98 @@ class TestBuses(unittest.TestCase):
         it = self.run_b({'buses': []}, bus_status(('171', 6, LOCAL)))[0]
         self.assertIn('buses', bp.URGENT_KINDS)
         self.assertEqual(rv.item_id(it), f'buses:{bp.bus_key(LOCAL)}')
+
+
+def rescue_xlsx(*rows):
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['IncidentNumber', 'DateTimeOfCall', 'CalYear', 'Borough', 'Ward', 'Street', 'FinalDescription'])
+    for r in rows:
+        ws.append(r)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+RESCUE_ROWS = [
+    ('1', datetime(2026, 11, 20, 20, 18), 2026, 'LEWISHAM', 'LADYWELL', 'ADELAIDE AVENUE',
+     'KITTEN TRAPPED IN ENGINE OF CAR - OWNER ON SCENE'),
+    ('2', datetime(2026, 11, 21, 9, 0), 2026, 'LEWISHAM', 'BROCKLEY', 'X ROAD', 'Redacted'),
+    ('3', datetime(2026, 11, 22, 9, 0), 2026, 'LEWISHAM', 'CATFORD SOUTH', 'Y ROAD', 'CAT UP TREE'),
+    ('4', datetime(2026, 11, 23, 17, 2), 2026, 'LEWISHAM', 'TELEGRAPH HILL', 'DRAKEFELL ROAD',
+     'CAT STUCK IN CRAWL SPACE  - NEAR THE BATH - FLAT C'),
+    ('5', datetime(2026, 3, 1, 9, 0), 2026, 'LEWISHAM', 'BROCKLEY', 'Z ROAD', 'OLD ONE'),
+]
+
+
+def rescue_fetcher(rows=RESCUE_ROWS, dataset=None):
+    def f(url, headers=(), binary=False):
+        if url == bp.RESCUE_DATASET:
+            return dataset if dataset is not None else json.dumps(
+                {'result': {'resources': [{'url': 'https://x/download/2ogkn/abc/Animal%20Rescue.csv.xlsx'}]}})
+        return rescue_xlsx(*rows) if binary else None
+    return f
+
+
+class TestRescues(unittest.TestCase):
+    ELEVEN = datetime(2026, 11, 29, 11, 0, tzinfo=timezone.utc)
+
+    def run_r(self, state, when=None, **kw):
+        queue = []
+        bp.add_rescues(state, queue, when or self.ELEVEN, set(), fetcher=rescue_fetcher(**kw))
+        return queue
+
+    def test_description_first_clause_lower_case(self):
+        self.assertEqual(bp.rescue_description('KITTEN TRAPPED IN ENGINE OF CAR - OWNER ON SCENE'),
+                         'kitten trapped in engine of car')
+        self.assertEqual(bp.rescue_description('PARROT TRAPPED ON ROOF - TRAPPED BY LEG     ***PLEASE'),
+                         'parrot trapped on roof')
+        self.assertEqual(bp.rescue_description('FOX CUB STUCK RIVER BANK       NEAR   GREEN BRIDGE'),
+                         'fox cub stuck river bank')
+
+    def test_first_check_records_everything(self):
+        state = {}
+        self.assertEqual(self.run_r(state), [])
+        self.assertEqual(state['rescues'], ['1', '2', '4', '5'])          # four wards only
+
+    def test_new_rescues_post_ward_and_date_not_street(self):
+        state = {'rescues': []}
+        q = self.run_r(state)
+        self.assertEqual([i['for'] for i in q], ['1', '4'])                 # redacted and old ones skipped
+        self.assertEqual(q[0]['text'], '🚒 Fire brigade animal rescue, Ladywell, Friday, 20 November: '
+                                       'kitten trapped in engine of car.\n\n'
+                                       'London Fire Brigade data, Open Government Licence')
+        self.assertTrue(q[1]['text'].startswith('🚒 Fire brigade animal rescue, Telegraph Hill, Monday, '
+                                                '23 November: cat stuck in crawl space.'))
+        self.assertNotIn('DRAKEFELL', q[1]['text'].upper())
+        self.assertEqual(sorted(state['rescues']), ['2', '5'])
+        bp.mark_posted(state, q[0], NOW)
+        self.assertIn('1', state['rescues'])
+
+    def test_once_a_day_from_ten(self):
+        state = {'rescues': []}
+        self.assertEqual(self.run_r(state, when=datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)), [])
+        self.assertNotIn('rescues_checked', state)
+        self.assertEqual(len(self.run_r(state)), 2)
+        self.assertEqual(self.run_r({'rescues': [], 'rescues_checked': '2026-11-29'}), [])
+
+    def test_unreadable_changes_nothing(self):
+        for kw in ({'dataset': 'not json'}, {'dataset': json.dumps({'result': {'resources': []}})}):
+            state = {'rescues': ['x']}
+            self.assertEqual(self.run_r(state, **kw), [])
+            self.assertEqual(state, {'rescues': ['x']})
+        state = {'rescues': ['x']}
+        bp.add_rescues(state, [], self.ELEVEN, set(),
+                       fetcher=lambda url, headers=(), binary=False: rescue_fetcher()(url) if not binary else b'junk')
+        self.assertEqual(state, {'rescues': ['x']})
+
+    def test_card_review_id_and_not_urgent(self):
+        it = self.run_r({'rescues': []})[0]
+        self.assertNotIn('rescue', bp.URGENT_KINDS)
+        self.assertEqual(rv.item_id(it), 'rescue:1')
+        self.assertEqual(bp.card_fields(it)[0], 'London Fire Brigade animal rescues')
 
 if __name__ == '__main__':
     unittest.main()

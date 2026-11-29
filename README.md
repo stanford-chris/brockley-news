@@ -27,6 +27,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Geograph photo | Weekly, from 10:00 London on Wednesdays | An older photograph of the area from Geograph, credited |
 | FixMyStreet count | Weekly, from 10:00 London on Saturdays | How many problems were reported in the four SE4 wards, by kind and ward |
 | iNaturalist sighting | Weekly, from 10:00 London on Sundays | One wildlife or plant observation from within 1.5 km of Brockley station, with its photo |
+| Animal rescues | Checked daily from 10:00 London; about one a month | London Fire Brigade animal rescues in Brockley, Crofton Park, Ladywell and Telegraph Hill wards, with ward, date and the crew's description |
 | Air pollution | When it rises to Moderate or worse, and when it is back to Low | London Air's hourly index at its Honor Oak Park site |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
 | Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings whose area covers Brockley |
@@ -102,6 +103,10 @@ Plain reposts, the other account's own words, with no A.I. and no text added. Re
 The same text from any account is reposted only once in two weeks, since Southeastern repeats its engineering notices word for word.
 
 Reposts go through the first-week review and posting hours.
+
+### Fire brigade animal rescues
+
+From London Fire Brigade's animal rescue data on the London Datastore (Open Government Licence v3.0), updated monthly; the file's address is looked up from the dataset (`RESCUE_DATASET`) each time. Rescues in the four wards (`RESCUE_WARDS`): 9 in 2024, 12 in 2025. Each new one is a post giving the ward, the date and the first clause of the crew's description in lower case ("kitten trapped in engine of car"); the street and the rest of the description, which is crews' notes, are left out. A "Redacted" description or a rescue more than 90 days old is recorded and not posted. Checked once a day from 10:00 London, through the review and posting hours. The first check records everything.
 
 ### Air pollution
 
