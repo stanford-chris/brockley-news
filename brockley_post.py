@@ -2387,7 +2387,8 @@ MET_POINT = BROCKLEY_STATION
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
 MET_CREDIT = 'Met Office Weather Warnings'
-URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air', 'southern', 'thames', 'buses')
+URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air', 'southern', 'thames', 'buses',
+                'repost')   # reposts: his call 30 November 2026
 _ATOM = '{http://www.w3.org/2005/Atom}'
 
 
@@ -3011,7 +3012,9 @@ def main():
     # Met Office weather warnings join them, his call 28 November 2026
     # ("similar to flood warnings"); the text is the Met Office's own. So do
     # TfL's line disruptions and road works, his call the same day. London
-    # Air's Honor Oak Park alerts join them, 29 November 2026.
+    # Air's Honor Oak Park alerts join them, 29 November 2026, and reposts,
+    # 30 November 2026 (another account's words; a disruption update is late
+    # by morning).
     urgent = [i for i in queue if i['kind'] in URGENT_KINDS]
     queue = [i for i in queue if i['kind'] not in URGENT_KINDS]
 

@@ -102,7 +102,7 @@ Plain reposts, the other account's own words, with no A.I. and no text added. A 
 
 The same text from any account is reposted only once in two weeks, since Southeastern repeats its engineering notices word for word.
 
-Reposts skip the first-week review (his call, 30 November 2026: a Southeastern disruption held for approval is late) but keep to posting hours.
+Reposts skip the first-week review and posting hours (his calls, 30 November 2026: a Southeastern disruption held for approval or until morning is late).
 
 ### Fire brigade animal rescues
 

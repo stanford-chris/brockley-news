@@ -1331,6 +1331,7 @@ class TestReposts(unittest.TestCase):
     def test_reposts_skip_the_review_week(self):
         # His call, 30 November 2026: reposts go out at once during the review.
         self.assertNotIn('repost', rv.REVIEWED_KINDS)
+        self.assertIn('repost', bp.URGENT_KINDS)    # and posting hours
 
 
 class TestAir(unittest.TestCase):
