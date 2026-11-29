@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -1333,76 +1334,128 @@ class TestFloods(unittest.TestCase):
         self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00Z')
 
 
-MET_ITEM = """<item>
-            <title>{colour} warning of {what} affecting London &amp; South East England</title>
-            <link>https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date=2026-11-30&amp;id={wid}&amp;referrer=rss</link>
-            <description>{colour} warning of {what} affecting London &amp; South East England: {areas} valid from 0300 Mon 30 Nov to 1230 Tue 01 Dec</description>
-            <guid isPermaLink="false">x</guid>
-        </item>"""
+MET_FEED_XML = ('<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+                '<title>Met Office Warnings Feed</title>'
+                '<link rel="self" type="application/atom+xml" href="https://x/nswws/v1.1/objects/feed/"/>'
+                '<link rel="related" type="application/vnd.geo+json" href="https://x/nswws/v1.1/objects/issued/s1/"/>'
+                '</feed>')
+# A square around Brockley station (51.4645, -0.0375) and one far away in Cumbria.
+LONDON_BOX = [[[-0.2, 51.3], [0.1, 51.3], [0.1, 51.6], [-0.2, 51.6], [-0.2, 51.3]]]
+CUMBRIA_BOX = [[[-3.5, 54.2], [-2.5, 54.2], [-2.5, 55.0], [-3.5, 55.0], [-3.5, 54.2]]]
+
+
+def met_feature(wid='aaaa-1', level='YELLOW', kinds=('WIND',), rings=LONDON_BOX, areas=(), status='ISSUED',
+                start='2026-11-30T03:00:00Z', end='2026-12-01T12:30:00Z',
+                headline='Strong winds may bring some disruption on Monday'):
+    return {'type': 'Feature',
+            'geometry': {'type': 'Polygon', 'coordinates': rings} if rings else None,
+            'properties': {'warningId': wid, 'warningLevel': level, 'weatherType': list(kinds),
+                           'warningStatus': status, 'warningHeadline': headline,
+                           'validFromDate': start, 'validToDate': end,
+                           'affectedAreas': [{'regionName': r, 'regionCode': 'X', 'subRegions': list(s)}
+                                             for r, s in areas]}}
 
 
 class TestMetWarnings(unittest.TestCase):
-    def feed(self, *items):
-        body = ''.join(MET_ITEM.format(**{'colour': 'Yellow', 'what': 'wind', 'wid': 'aaaa-1',
-                                          'areas': 'Greater London, Kent', **i}) for i in items)
-        return lambda url: f'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>{body}</channel></rss>'
+    def fetcher(self, *features, feed=MET_FEED_XML, seen=None):
+        def f(url, headers=()):
+            if seen is not None:
+                seen.append((url, headers))
+            if url == bp.MET_FEED:
+                return feed
+            if url == 'https://x/nswws/v1.1/objects/issued/s1/':
+                return json.dumps({'type': 'FeatureCollection', 'features': list(features)})
+            return None
+        return f
 
-    def run_met(self, state, *items):
+    def run_met(self, state, *features):
         queue = []
-        bp.add_met_warnings(state, queue, NOW, set(), fetcher=self.feed(*items))
+        bp.add_met_warnings(state, queue, NOW, set(), fetcher=self.fetcher(*features), key='k')
         return queue
 
     def test_first_check_records_and_posts_nothing(self):
         state = {}
-        self.assertEqual(self.run_met(state, {}), [])
+        self.assertEqual(self.run_met(state, met_feature()), [])
         self.assertEqual(state['met_warnings'], {'aaaa-1': 'Yellow'})
 
-    def test_new_warning_text_and_area_filter(self):
-        q = self.run_met({'met_warnings': {}}, {}, {'wid': 'bbbb-2', 'areas': 'Kent, Surrey'},
-                         {'wid': 'cccc-3', 'areas': 'East Sussex, Greater Londonderry'})
-        self.assertEqual(len(q), 1)                                 # only the one naming Greater London
-        self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind: Greater London, Kent\n\n'
-                                       'From 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December\n\nMet Office')
+    def test_key_goes_in_the_apikey_header_for_feed_and_snapshot(self):
+        seen = []
+        bp.add_met_warnings({}, [], NOW, set(), fetcher=self.fetcher(met_feature(), seen=seen), key='k')
+        self.assertEqual(seen, [(bp.MET_FEED, ('apikey: k',)),
+                                ('https://x/nswws/v1.1/objects/issued/s1/', ('apikey: k',))])
+
+    def test_new_warning_text_link_and_outline_filter(self):
+        q = self.run_met({'met_warnings': {}}, met_feature(),
+                         met_feature(wid='bbbb-2', kinds=('RAIN',), rings=CUMBRIA_BOX))
+        self.assertEqual(len(q), 1)                                 # only the outline covering Brockley
+        self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind: Strong winds may bring some disruption on '
+                                       'Monday\n\nFrom 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December'
+                                       '\n\nMet Office Weather Warnings')
         self.assertEqual(q[0]['url'], 'https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings'
                                       '#?date=2026-11-30&id=aaaa-1')
         self.assertEqual(q[0]['tags'], ['Lewisham'])
 
+    def test_british_summer_time_and_two_weather_types(self):
+        q = self.run_met({'met_warnings': {}}, met_feature(kinds=('RAIN', 'WIND'), start='2026-07-08T11:00:00Z',
+                                                           end='2026-07-08T22:59:59Z'))
+        self.assertIn('Yellow warning of rain and wind:', q[0]['text'])
+        self.assertIn('From 12 p.m. Wednesday 8 July to 11:59 p.m. Wednesday 8 July', q[0]['text'])
+
+    def test_hole_in_outline_excludes_brockley(self):
+        hole = [[-0.1, 51.4], [0.0, 51.4], [0.0, 51.5], [-0.1, 51.5], [-0.1, 51.4]]
+        self.assertEqual(self.run_met({'met_warnings': {}}, met_feature(rings=LONDON_BOX + [hole])), [])
+
+    def test_multipolygon_with_brockley_in_second_part(self):
+        f = met_feature()
+        f['geometry'] = {'type': 'MultiPolygon', 'coordinates': [CUMBRIA_BOX, LONDON_BOX]}
+        self.assertEqual(len(self.run_met({'met_warnings': {}}, f)), 1)
+
+    def test_no_outline_falls_back_to_area_names(self):
+        q = self.run_met({'met_warnings': {}},
+                         met_feature(wid='l', rings=None, areas=[('London & South East England',
+                                                                  ['Greater London', 'Kent'])]),
+                         met_feature(wid='k', rings=None, areas=[('London & South East England', ['Kent'])]))
+        self.assertEqual([i['id'] for i in q], ['l'])
+
     def test_same_colour_is_quiet_and_upgrade_posts(self):
         state = {'met_warnings': {'aaaa-1': 'Yellow'}}
-        self.assertEqual(self.run_met(state, {}), [])
-        q = self.run_met(state, {'colour': 'Amber'})
+        self.assertEqual(self.run_met(state, met_feature()), [])
+        q = self.run_met(state, met_feature(level='AMBER'))
         self.assertTrue(q[0]['text'].startswith('🟠 Amber warning of wind:'))
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual(state['met_warnings'], {'aaaa-1': 'Amber'})
 
-    def test_gone_from_feed_is_forgotten_without_a_post(self):
+    def test_gone_from_snapshot_is_forgotten_without_a_post(self):
         state = {'met_warnings': {'aaaa-1': 'Yellow'}}
         self.assertEqual(self.run_met(state), [])
         self.assertEqual(state['met_warnings'], {})
 
-    def test_unreadable_feed_changes_nothing(self):
-        state = {'met_warnings': {'aaaa-1': 'Yellow'}}
-        for bad in (None, 'not xml'):
-            queue = []
-            bp.add_met_warnings(state, queue, NOW, set(), fetcher=lambda url: bad)
+    def test_cancelled_or_unknown_level_is_skipped(self):
+        self.assertEqual(self.run_met({'met_warnings': {}}, met_feature(status='CANCELLED'),
+                                      met_feature(wid='b', level='GREEN')), [])
+
+    def test_unreadable_feed_snapshot_or_key_changes_nothing(self):
+        bads = [self.fetcher(feed=None), self.fetcher(feed='not xml'),
+                self.fetcher(feed=MET_FEED_XML.replace('rel="related"', 'rel="other"')),
+                lambda url, headers=(): MET_FEED_XML if url == bp.MET_FEED else 'not json',
+                lambda url, headers=(): MET_FEED_XML if url == bp.MET_FEED else None]
+        for bad in bads:
+            state, queue = {'met_warnings': {'aaaa-1': 'Yellow'}}, []
+            bp.add_met_warnings(state, queue, NOW, set(), fetcher=bad, key='k')
             self.assertEqual((queue, state['met_warnings']), ([], {'aaaa-1': 'Yellow'}))
+        state, queue = {'met_warnings': {'aaaa-1': 'Yellow'}}, []
+        with mock.patch.object(bp, 'keychain_password', side_effect=RuntimeError('no key')):
+            bp.add_met_warnings(state, queue, NOW, set(), fetcher=self.fetcher(met_feature()))
+        self.assertEqual((queue, state['met_warnings']), ([], {'aaaa-1': 'Yellow'}))
 
-    def test_odd_description_keeps_the_warning(self):
-        odd = self.feed({})(None).replace(' valid from 0300 Mon 30 Nov to 1230 Tue 01 Dec', ', until further notice')
-        q = []
-        bp.add_met_warnings({'met_warnings': {}}, q, NOW, set(), fetcher=lambda url: odd)
-        self.assertEqual(q[0]['text'], '🟡 Yellow warning of wind affecting London & South East England: '
-                                       'Greater London, Kent, until further notice\n\nMet Office')
-
-    def test_long_area_list_keeps_the_times(self):
-        many = 'Greater London, ' + ', '.join(f'Somewhere Quite Far Away Number {n}' for n in range(12))
-        text = self.run_met({'met_warnings': {}}, {'areas': many})[0]['text']
-        self.assertEqual(text, '🟡 Yellow warning of wind: Greater London and 12 other areas\n\n'
-                               'From 3 a.m. Monday 30 November to 12:30 p.m. Tuesday 1 December\n\nMet Office')
+    def test_long_headline_is_fitted(self):
+        text = self.run_met({'met_warnings': {}}, met_feature(headline='word ' * 80))[0]['text']
+        self.assertLessEqual(len(text), bp.POST_LIMIT - bp.TAG_LIMIT)
 
     def test_card_review_id_and_reject(self):
-        it = self.run_met({'met_warnings': {}}, {})[0]
+        it = self.run_met({'met_warnings': {}}, met_feature())[0]
         self.assertEqual(bp.card_fields(it)[0], 'Met Office: Yellow warning of wind')
+        self.assertIn('Powered by Met Office data', bp.card_fields(it)[1])
         self.assertIsNone(bp.card_image(it, ''))
         self.assertEqual(rv.item_id(it), 'metwarning:aaaa-1:Yellow')
         state = {'posted': {}}

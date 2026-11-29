@@ -1991,97 +1991,126 @@ def add_police(state, queue, now, held, fetcher=fetch, poster=police_post):
 
 
 # -- Met Office weather warnings ------------------------------------------------------
-# His pick, 28 November 2026: the Met Office's National Severe Weather Warnings,
-# from its RSS feed for London & South East England (no key). It is chosen over
-# MeteoAlarm (exact outlines, but a relay with more code) and the Weather
-# DataHub (needs a key; whether it carries warnings is unchecked, on TASKS.md).
-# A warning counts when its list of areas names Greater London or Lewisham.
-# Posts when a warning is issued or its colour changes, in the Met Office's own
-# words; nothing when it ends, since a warning runs to a stated time. The feed
-# items carry no pubDate, so parse_rss (which drops undated items) is not used.
+# His pick, 28 November 2026: the Met Office's National Severe Weather Warnings.
+# From 29 November 2026 they come from the Weather DataHub NSWWS API (free plan,
+# 20,000 calls a day; key in Keychain as metoffice-datahub-warnings-key, account
+# brockley-news) in place of the regional RSS feed, which named only areas. The
+# API's Atom feed links a GeoJSON snapshot of every warning in force, each with
+# its outline, so a warning counts when its outline covers Brockley station
+# (MET_POINT); one without an outline counts when its areas name Greater London
+# or Lewisham. Warning ids are the same as the RSS feed's, so state carries over.
+# Posts when a warning is issued or its colour changes, with the Met Office's own
+# headline and valid times; nothing when it ends, since a warning runs to a
+# stated time. The DataHub terms ask for "Met Office Weather Warnings" by name
+# and "Powered by Met Office data": the post names the first, the card the second.
 # The first check records what is in force and posts nothing.
-MET_WARNINGS_RSS = 'https://www.metoffice.gov.uk/public/data/PWSCache/WarningsRSS/Region/se'
+MET_FEED = 'https://data.hub.api.metoffice.gov.uk/nswws/v1.1/objects/feed'
+MET_KEY = ('brockley-news', 'metoffice-datahub-warnings-key')
+MET_LINK = 'https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings#?date={date}&id={id}'
+MET_POINT = BROCKLEY_STATION
 MET_PLACES = ('Greater London', 'Lewisham')
 MET_COLOURS = {'Yellow': '🟡', 'Amber': '🟠', 'Red': '🔴'}
+MET_CREDIT = 'Met Office Weather Warnings'
 URGENT_KINDS = ('flood', 'metwarning', 'windrush', 'roadworks', 'air')
-_DAYS = {'Mon': 'Monday', 'Tue': 'Tuesday', 'Wed': 'Wednesday', 'Thu': 'Thursday', 'Fri': 'Friday',
-         'Sat': 'Saturday', 'Sun': 'Sunday'}
-_MONTHS = {m[:3]: m for m in ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-                              'September', 'October', 'November', 'December')}
-_MET_DESC = re.compile(r'^(?P<what>.+?) affecting [^:]+: (?P<areas>.+?) valid from '
-                       r'(?P<from>\d{4} \w{3} \d{1,2} \w{3}) to (?P<to>\d{4} \w{3} \d{1,2} \w{3})$')
+_ATOM = '{http://www.w3.org/2005/Atom}'
 
 
-def met_time(s):
-    """'0300 Mon 30 Nov' -> '3 a.m. Monday 30 November'; '1230 ...' -> '12:30 p.m. ...'."""
-    hhmm, day, date, month = s.split()
-    h, m = int(hhmm[:2]), hhmm[2:]
-    clock_ = f'{(h - 1) % 12 + 1}{"" if m == "00" else ":" + m} {"a.m." if h < 12 else "p.m."}'
-    return f'{clock_} {_DAYS.get(day, day)} {int(date)} {_MONTHS.get(month, month)}'
+def met_clock(d):
+    """3 a.m., 12:30 p.m., 11:59 p.m."""
+    m = '' if d.minute == 0 else f':{d.minute:02d}'
+    return f'{(d.hour - 1) % 12 + 1}{m} {"a.m." if d.hour < 12 else "p.m."}'
 
 
-def parse_met_warnings(text):
-    """[{id, colour, what, areas, from, to, link}] for the warnings in the feed;
-    ValueError if unreadable. An item whose description is not in the usual
-    shape is kept whole (parsed False) and matched on its text, so a London
-    warning in a new shape still posts, in the Met Office's own words."""
+def met_time(iso):
+    """'2026-11-30T03:00:00Z' -> '3 a.m. Monday 30 November', London time; '' if unreadable."""
     try:
-        root = ET.fromstring(text)
-    except ET.ParseError as e:
-        raise ValueError(str(e)) from e
+        d = datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(LONDON)
+    except (AttributeError, ValueError):
+        return ''
+    return f'{met_clock(d)} {long_day(d)}'
+
+
+def _in_ring(lat, lon, ring):
+    """Ray casting; ring is [[lon, lat], ...] as GeoJSON has it."""
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def met_covers(w, point=MET_POINT):
+    """True when the warning's outline covers the point (holes excluded), or,
+    with no outline, when its areas name Greater London or Lewisham."""
+    lat, lon = point
+    g = w.get('geometry') or {}
+    polys = {'Polygon': [g.get('coordinates')], 'MultiPolygon': g.get('coordinates')}.get(g.get('type'))
+    if polys and all(polys):
+        return any(_in_ring(lat, lon, p[0]) and not any(_in_ring(lat, lon, h) for h in p[1:])
+                   for p in polys)
+    names = [n for a in w['properties'].get('affectedAreas') or []
+             for n in [a.get('regionName', '')] + list(a.get('subRegions') or [])]
+    return any(p in names for p in MET_PLACES)
+
+
+def parse_met_warnings(features):
+    """[{id, colour, what, headline, from, to, date, geometry, properties}]
+    for the warnings in a GeoJSON snapshot, skipping any not ISSUED or of an
+    unknown level."""
     out = []
-    for item in root.iter('item'):
-        title = ' '.join((item.findtext('title') or '').split())
-        desc = ' '.join((item.findtext('description') or '').split())
-        link = (item.findtext('link') or '').strip()
-        wid = re.search(r'[?&]id=([0-9a-fA-F-]+)', link)
-        colour = title.split(' ', 1)[0]
-        if not wid or colour not in MET_COLOURS:
+    for f in features:
+        p = f.get('properties') or {}
+        colour = str(p.get('warningLevel', '')).title()
+        if colour not in MET_COLOURS or p.get('warningStatus', 'ISSUED') != 'ISSUED' or not p.get('warningId'):
             continue
-        m = _MET_DESC.match(desc)
-        w = {'id': wid.group(1), 'colour': colour, 'link': link.replace('&referrer=rss', ''),
-             'what': m['what'] if m else title.split(' affecting ')[0],
-             'areas': m['areas'] if m else desc, 'from': '', 'to': '', 'parsed': bool(m)}
-        if m:
-            try:
-                w['from'], w['to'] = met_time(m['from']), met_time(m['to'])
-            except ValueError:
-                pass
-        out.append(w)
+        kinds = [str(t).replace('_', ' ').lower() for t in p.get('weatherType') or []]
+        start = p.get('validFromDate') or ''
+        out.append({'id': p['warningId'], 'colour': colour,
+                    'what': f"{colour} warning of {' and '.join(kinds) or 'severe weather'}",
+                    'headline': ' '.join((p.get('warningHeadline') or '').split()),
+                    'from': met_time(start), 'to': met_time(p.get('validToDate') or ''),
+                    'date': start[:10], 'geometry': f.get('geometry'), 'properties': p})
     return out
 
 
 def met_item(w):
-    when = f"\n\nFrom {w['from']} to {w['to']}" if w['from'] else ''
-    body = f"{w['what']}: {w['areas']}" if w.get('parsed', True) else w['areas']
-    text = f"{MET_COLOURS[w['colour']]} {body}{when}\n\nMet Office"
-    if len(text) > POST_LIMIT - TAG_LIMIT and w.get('parsed', True):
-        # A long area list would push the times off the end: name ours, count the rest.
-        areas = [a.strip() for a in w['areas'].split(',')]
-        ours = [a for a in areas if a in MET_PLACES]
-        rest = len(areas) - len(ours)
-        body = f"{w['what']}: {', '.join(ours)} and {rest} other area{'s' if rest != 1 else ''}"
-        text = f"{MET_COLOURS[w['colour']]} {body}{when}\n\nMet Office"
+    when = f"\n\nFrom {w['from']} to {w['to']}" if w['from'] and w['to'] else ''
+    body = f"{w['what']}: {w['headline']}" if w['headline'] else w['what']
+    text = f"{MET_COLOURS[w['colour']]} {body}{when}\n\n{MET_CREDIT}"
+    url = MET_LINK.format(date=w['date'], id=w['id']) if w['date'] else MET_LINK.split('#')[0]
     return {'kind': 'metwarning', 'for': f"{w['id']}:{w['colour']}", 'id': w['id'], 'colour': w['colour'],
-            'text': fit(text), 'tags': ['Lewisham'], 'url': w['link'],
-            'card': (f"Met Office: {w['what']}", 'Weather warnings and advice from the Met Office.', '')}
+            'text': fit(text), 'tags': ['Lewisham'], 'url': url,
+            'card': (f"Met Office: {w['what']}", f'{MET_CREDIT}. Powered by Met Office data.', '')}
 
 
-def met_covers(w):
-    """True when the warning's area list names Greater London or Lewisham
-    (whole names, so "Greater Londonderry" would not count)."""
-    if not w.get('parsed', True):
-        return any(re.search(rf'\b{p}\b(?! ?\w)', w['areas']) for p in MET_PLACES)
-    return any(p in [a.strip() for a in w['areas'].split(',')] for p in MET_PLACES)
-
-
-def add_met_warnings(state, queue, now, held, fetcher=fetch):
-    """Queues a post for each Met Office warning naming Greater London or
-    Lewisham that is new or has changed colour."""
+def fetch_met_warnings(fetcher=fetch, key=None):
+    """The warnings in force, from the feed's link to its latest snapshot;
+    ValueError if the key, feed or snapshot cannot be read."""
     try:
-        warnings = parse_met_warnings(fetcher(MET_WARNINGS_RSS))
-    except (TypeError, ValueError):
-        print('Met Office warnings unreadable')
+        key = key or keychain_password(*MET_KEY)
+    except RuntimeError as e:
+        raise ValueError(str(e)) from e
+    headers = (f'apikey: {key}',)
+    try:
+        root = ET.fromstring(fetcher(MET_FEED, headers=headers) or '')
+    except ET.ParseError as e:
+        raise ValueError(f'feed: {e}') from e
+    link = next((l.get('href') for l in root.iter(f'{_ATOM}link') if l.get('rel') == 'related'), None)
+    if not link:
+        raise ValueError('feed has no snapshot link')
+    snapshot = json.loads(fetcher(link, headers=headers) or 'null')
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('features'), list):
+        raise ValueError('snapshot unreadable')
+    return parse_met_warnings(snapshot['features'])
+
+
+def add_met_warnings(state, queue, now, held, fetcher=fetch, key=None):
+    """Queues a post for each Met Office warning covering Brockley that is new
+    or has changed colour."""
+    try:
+        warnings = fetch_met_warnings(fetcher, key)
+    except (TypeError, ValueError) as e:
+        print(f'Met Office warnings unreadable ({e})')
         return
     current = {w['id']: w for w in warnings if met_covers(w)}
     if 'met_warnings' not in state:

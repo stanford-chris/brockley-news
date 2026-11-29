@@ -26,7 +26,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | iNaturalist sighting | Weekly, from 10:00 London on Sundays | One wildlife or plant observation from within 1.5 km of Brockley station, with its photo |
 | Air pollution | When it rises to Moderate or worse, and when it is back to Low | London Air's hourly index at its Honor Oak Park site |
 | Flood warnings | When raised, changed or lifted | Environment Agency alerts and warnings for the areas around Brockley |
-| Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings that name Greater London or Lewisham |
+| Weather warnings | When issued or changed in colour | Met Office yellow, amber and red warnings whose area covers Brockley |
 
 Posts go out between 7:00 and 22:59 London time, at most three a run. Flood and weather warnings, TfL posts and air pollution alerts are the exception: they go out at once, at any hour.
 
@@ -73,7 +73,7 @@ From data.police.uk (no key, Open Government Licence v3.0), for the Met neighbou
 
 ### Weather warnings
 
-From the Met Office's RSS feed of warnings for London & South East England (`MET_WARNINGS_RSS`). A warning counts when its list of areas names Greater London or Lewisham. A post goes out when a warning is issued or changes colour, in the Met Office's own words with its valid-from and valid-to times, linked to the warning on the Met Office site. Nothing is posted when a warning ends, since each one runs to a stated time. Like flood posts, they skip the first-week review and posting hours. The first check records what is in force and posts nothing. The feed is Crown copyright; its reuse terms have not been checked.
+From the Met Office's National Severe Weather Warnings Service (NSWWS) on the Weather DataHub (`MET_FEED`), free plan, 20,000 calls a day. It needs a key in the Keychain: service `metoffice-datahub-warnings-key`, account `brockley-news`. Each run reads the Atom feed, follows its link to the latest snapshot of every warning in force, and keeps a warning when its outline covers Brockley station (`MET_POINT`); a warning with no outline counts when its areas name Greater London or Lewisham. A post goes out when a warning is issued or changes colour, with the Met Office's own headline and its valid-from and valid-to times in London time, linked to the warning on the Met Office site. Nothing is posted when a warning ends, since each one runs to a stated time. Like flood posts, they skip the first-week review and posting hours. The first check records what is in force and posts nothing. The DataHub terms ask for the warnings to be called “Met Office Weather Warnings” and for “Powered by Met Office data”: the post ends with the first, the card carries the second. Until 29 November 2026 this read the regional RSS feed, which named areas but gave no outline; the warning ids are the same, so saved state carried over.
 
 ### Reposts
 
