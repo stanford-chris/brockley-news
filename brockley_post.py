@@ -1326,8 +1326,8 @@ def summarise(sales):
 # The source, not the place and months again: those are the post's first
 # line and the picture's header, his call 29 November 2026.
 PROPERTY_CARD_TITLE = 'HM Land Registry price paid data'
-# The busiest street is named only with more than this many sales, and only
-# when no other street ties it, his call 29 November 2026.
+# The busiest street is named only with at least this many sales ("3 or
+# more"), and only when no other street ties it, his call 29 November 2026.
 PROPERTY_STREET_MIN = 3
 PROPERTY_KIND_WORD = {'terraced': 'terraced', 'semi-detached': 'semi', 'detached': 'detached'}
 
@@ -1351,7 +1351,7 @@ def property_item(now, sales_for=se4_sales):
     # One fact a line with an emoji, like the weather post, his ask 29
     # November 2026 (it was one long sentence). The same day he added the
     # change on a year earlier, houses by type, new builds and the street
-    # with most sales, shown only when it had more than three (PROPERTY_STREET_MIN).
+    # with most sales, shown only when it had three or more (PROPERTY_STREET_MIN).
     lines = [f'Home sales in SE4, {label}:', '', f'🏠 {n} sales, median £{median:,}']
     if n0:
         change = round((median - median0) / median0 * 100)
@@ -1365,7 +1365,7 @@ def property_item(now, sales_for=se4_sales):
     new_builds = sum(1 for x in counted if len(x) > 2 and x[2])
     optional = [f'🏗️ New builds: {new_builds if new_builds else "none"}']
     streets = collections.Counter(x[3] for x in counted if len(x) > 3 and x[3]).most_common()
-    if streets and streets[0][1] > PROPERTY_STREET_MIN and (len(streets) == 1 or streets[1][1] < streets[0][1]):
+    if streets and streets[0][1] >= PROPERTY_STREET_MIN and (len(streets) == 1 or streets[1][1] < streets[0][1]):
         optional.append(f'📍 Most sales: {streets[0][0]}, {streets[0][1]}')
     # No A.I. marker on this post, so it has the room the tags leave. A long
     # month drops the street, then the new builds, rather than cut a figure.

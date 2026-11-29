@@ -1055,11 +1055,13 @@ class TestScheduled(unittest.TestCase):
         return bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                                 lambda s, e: sales if s.startswith('2026') else [])['text']
 
-    def test_busiest_street_needs_more_than_three_and_no_tie(self):
+    def test_busiest_street_needs_three_or_more_and_no_tie(self):
         four = [(500000, 'terraced', False, 'Breakspears Road')] * 4
         self.assertIn('📍 Most sales: Breakspears Road, 4', self.property_text(four))
         three = [(500000, 'terraced', False, 'Breakspears Road')] * 3
-        self.assertNotIn('Most sales', self.property_text(three))
+        self.assertIn('📍 Most sales: Breakspears Road, 3', self.property_text(three))
+        two = [(500000, 'terraced', False, 'Breakspears Road')] * 2
+        self.assertNotIn('Most sales', self.property_text(two))
         tie = four + [(500000, 'terraced', False, 'Wickham Road')] * 4
         self.assertNotIn('Most sales', self.property_text(tie))
 
