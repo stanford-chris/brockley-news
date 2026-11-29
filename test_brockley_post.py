@@ -1040,8 +1040,9 @@ class TestScheduled(unittest.TestCase):
         it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                               lambda s, e: now_sales if s.startswith('2026') else then_sales)
         self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026:\n\n🏠 3 sales, median £500,000\n'
-                                     '📉 Down 13 percent on 2025’s £575,000 (2 sales)\n\n'
-                                     '🏢 Flats: 2, median £450,000\n🏡 Houses: 1, median £800,000 (1 terraced)\n'
+                                     '📉 Down 13 percent on 2025 (2 sales)\n'
+                                     '📆 Down 13 percent on 2016’s £575,000 (2 sales)\n\n'
+                                     '🏢 Flats: 2 at £450,000\n🏡 Houses: 1 at £800,000 (1 terraced)\n'
                                      '🏗️ New builds: 1')                # 'other' types are not counted
         self.assertEqual((it['for'], it['draw']['flats'], it['draw']['houses']),
                          ('2026-08', (2, 450000), (1, 800000)))
@@ -1065,6 +1066,25 @@ class TestScheduled(unittest.TestCase):
         tie = four + [(500000, 'terraced', False, 'Wickham Road')] * 4
         self.assertNotIn('Most sales', self.property_text(tie))
 
+    def test_ten_years_back_asks_for_the_same_months(self):
+        asked = []
+
+        def sales_for(s, e):
+            asked.append((s, e))
+            return [(500000, 'terraced', False, 'X')] if s.startswith('2026') else [(250000, 'terraced', False, 'Y')]
+        text = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), sales_for)['text']
+        self.assertEqual(asked[2], ('2016-06-01', '2016-09-01'))
+        self.assertIn('📆 Up 100 percent on 2016’s £250,000 (1 sales)', text)
+
+    def test_a_failed_ten_year_query_leaves_the_line_out(self):
+        def sales_for(s, e):
+            if s.startswith('2016'):
+                return None
+            return [(500000, 'terraced', False, 'X')]
+        it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), sales_for)
+        self.assertNotIn('📆', it['text'])
+        self.assertIn('📈 Unchanged on 2025', it['text'])
+
     def test_no_year_earlier_line_without_sales_then(self):
         text = self.property_text([(500000, 'flat-maisonette', False, 'X')])
         self.assertNotIn('percent', text)
@@ -1072,11 +1092,11 @@ class TestScheduled(unittest.TestCase):
 
     def test_a_long_month_drops_street_then_new_builds(self):
         long = [(500000, k, False, 'Breakspears Road') for k in ('terraced', 'semi-detached', 'detached')] * 2
-        with mock.patch.object(bp, 'POST_LIMIT', 215):
+        with mock.patch.object(bp, 'POST_LIMIT', 200):
             text = self.property_text(long)
         self.assertNotIn('Most sales', text)
         self.assertIn('New builds', text)
-        with mock.patch.object(bp, 'POST_LIMIT', 190):
+        with mock.patch.object(bp, 'POST_LIMIT', 170):
             text = self.property_text(long)
         self.assertNotIn('New builds', text)
         self.assertTrue(text.endswith('2 detached)'))

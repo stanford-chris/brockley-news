@@ -1353,15 +1353,26 @@ def property_item(now, sales_for=se4_sales):
     # change on a year earlier, houses by type, new builds and the street
     # with most sales, shown only when it had three or more (PROPERTY_STREET_MIN).
     lines = [f'Home sales in SE4, {label}:', '', f'🏠 {n} sales, median £{median:,}']
+    def trend(then, emoji_up, emoji_down):
+        change = round((median - then) / then * 100)
+        return (f'{emoji_up} Up {change} percent' if change > 0 else
+                f'{emoji_down} Down {-change} percent' if change < 0 else f'{emoji_up} Unchanged')
     if n0:
-        change = round((median - median0) / median0 * 100)
-        trend = (f'📈 Up {change} percent' if change > 0 else f'📉 Down {-change} percent' if change < 0
-                 else '📈 Unchanged')
-        lines.append(f'{trend} on {year0}’s £{median0:,} ({n0} sales)')
+        lines.append(f'{trend(median0, "📈", "📉")} on {year0} ({n0} sales)')
+    # Ten years back as well, his pick 29 November 2026 (over twenty: 163
+    # percent since 2006 says more about London than Brockley). Left out if
+    # that query fails, rather than holding the post.
+    decade = sales_for(f'{int(s0[:4]) - 9}{s0[4:]}', f'{int(e0[:4]) - 9}{e0[4:]}')
+    n10, median10 = summarise(decade or [])
+    if n10:
+        lines.append(f'{trend(median10, "📆", "📆")} on {year0 - 9}’s £{median10:,} ({n10} sales)')
     kinds = [(k, sum(1 for x in sales if x[1] == k)) for k in HOUSE_TYPES]
     split = ', '.join(f'{c} {PROPERTY_KIND_WORD[k]}' for k, c in kinds if c)
-    lines += ['', f'🏢 Flats: {flats[0]}, median {money(flats[1])}',
-              f'🏡 Houses: {houses[0]}, median {money(houses[1])}{f" ({split})" if split and houses[0] else ""}']
+    # "42 at £507,500": the median is named in the first line, and the
+    # shorter form leaves room for the ten-year line and the street.
+    lines += ['', f'🏢 Flats: {flats[0]} at {money(flats[1])}' if flats[0] else '🏢 Flats: none',
+              f'🏡 Houses: {houses[0]} at {money(houses[1])}{f" ({split})" if split else ""}'
+              if houses[0] else '🏡 Houses: none']
     new_builds = sum(1 for x in counted if len(x) > 2 and x[2])
     optional = [f'🏗️ New builds: {new_builds if new_builds else "none"}']
     streets = collections.Counter(x[3] for x in counted if len(x) > 3 and x[3]).most_common()
