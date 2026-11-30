@@ -1695,7 +1695,7 @@ class TestPlanning(unittest.TestCase):
         state = {}
         it = bp.planning_item(self.MONDAY, state, self.feed(self.OLD, self.NEW, self.REFUSED, self.ELSEWHERE))
         self.assertEqual(it['text'], '🏗️ SE4 planning, week to 29 November: 1 new application, 1 decided (1 refused).\n\n'
-                                     '🆕 Merritt Road: single storey rear extension\n'
+                                     '🆕 Merritt Road: single-storey rear extension\n'
                                      '❌ Refused: Crofton Park Road, certificate of lawful development\n\n'
                                      'From the London Planning Datahub.')
         self.assertEqual(it['replies'], [])
@@ -1785,6 +1785,9 @@ class TestPlanning(unittest.TestCase):
                   'details for planning conditions')]
         for desc, address, want in cases:
             self.assertEqual(bp.short_what(desc, address), want)
+        self.assertEqual(bp.short_what('Construction of a Two Storey side and single storey rear extension '
+                                       'at 4 Avignon Road', '4 Avignon Road'),
+                         'two-storey side and single-storey rear extension')
         self.assertEqual(bp.short_address('RETAIL UNIT, 16 COULGATE STREET, LONDON, SE4 '), 'Retail Unit, 16 Coulgate Street')
 
     def test_each_street_links_to_its_application(self):
@@ -1792,7 +1795,7 @@ class TestPlanning(unittest.TestCase):
         self.assertEqual(it['links'], [['Merritt Road', 'https://planning.lewisham.gov.uk/L-2'],
                                        ['Crofton Park Road', 'https://planning.lewisham.gov.uk/L-3']])
         tb = bp.post_text(it)
-        self.assertEqual(tb.build_text().split('\n\n')[1], '🆕 Merritt Road: single storey rear extension\n'
+        self.assertEqual(tb.build_text().split('\n\n')[1], '🆕 Merritt Road: single-storey rear extension\n'
                                                             '❌ Refused: Crofton Park Road, certificate of lawful development')
         links = [(f.features[0].uri, tb.build_text().encode()[f.index.byte_start:f.index.byte_end].decode())
                  for f in tb.build_facets() if hasattr(f.features[0], 'uri')]

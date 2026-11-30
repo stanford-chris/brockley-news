@@ -1850,7 +1850,7 @@ def type_what(kind):
 def short_what(desc, address, limit=50):
     """The council's description cut to what is being done: 'Schedule 1
     application for the construction of a single storey rear extension at 82
-    Merritt Road, SE4.' -> 'single storey rear extension'."""
+    Merritt Road, SE4.' -> 'single-storey rear extension'."""
     d = ' '.join(desc.split())
     if re.search(r'lawful development certificate|section (?:73|96a)|pursuant to condition|prior approval', d, re.I):
         return type_what(d) or 'change to an earlier permission'
@@ -1870,6 +1870,9 @@ def short_what(desc, address, limit=50):
         d = d[:limit].rsplit(', ', 1)[0]
     if len(d) > limit:
         d = re.sub(r'(?:\s+(?:and|of|the|to|with|a|an|in|on|for))+$', '', d[:limit].rsplit(' ', 1)[0].rstrip(' ,')) + '…'
+    # A storey count before a noun is hyphenated, his house style 30 November
+    # 2026: "single-storey rear extension" (the council writes both ways).
+    d = re.sub(r'\b(single|one|two|three|four|double)\s+storey\b', r'\1-storey', d, flags=re.I)
     return d[:1].lower() + d[1:]
 
 
