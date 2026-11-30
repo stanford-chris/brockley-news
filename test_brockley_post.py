@@ -34,7 +34,7 @@ def sources_off():
     return stack
 
 
-SOURCES_OFF = ('judge_borough', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
+SOURCES_OFF = ('judge_borough', 'use_outlet_posts', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
                'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies',
                'add_southern', 'add_thames', 'add_buses', 'add_rescues')
 
@@ -2486,3 +2486,61 @@ class TestRescues(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestOutletPosts(unittest.TestCase):
+    NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    SAL = 'https://www.salamandernews.org/2026-11-library-contract/'
+
+    def news(self, link, hours_old, outlet='Salamander News', title='Library contract'):
+        return {'kind': 'news', 'text': 'Lewisham · ' + outlet, 'tags': ['Lewisham'], 'url': link,
+                'keys': sorted({bp.title_key(title), bp.link_key(link)}), 'outlet': outlet,
+                'title': title, 'summary': 's',
+                'published': (self.NOW - timedelta(hours=hours_old)).isoformat()}
+
+    def feed(self, link):
+        post = {'uri': 'at://did:plc:sal/app.bsky.feed.post/abc', 'cid': 'c1',
+                'record': {'text': 'Our story', 'embed': {'external': {'uri': link}}}}
+        return json.dumps({'feed': [{'post': post}]})
+
+    def test_outlet_post_becomes_a_repost(self):
+        queue = [self.news(self.SAL, 2)]
+        bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: self.feed(self.SAL + '?utm=x'),
+                            asker=lambda s: self.fail('asked'))
+        self.assertEqual((queue[0]['kind'], queue[0]['for'], queue[0]['cid']),
+                         ('repost', 'at://did:plc:sal/app.bsky.feed.post/abc', 'c1'))
+        state = {'posted': {}}
+        bp.mark_posted(state, queue[0], self.NOW)
+        self.assertTrue(all(k in state['posted'] for k in queue[0]['keys']))
+
+    def test_waits_under_a_day_unless_breaking(self):
+        state = {}
+        queue = [self.news(self.SAL, 2), self.news(self.SAL + 'b', 3, title='Fire on Brockley Road')]
+        asked = []
+        def asker(stories):
+            asked.append(len(stories))
+            return {bp.title_key('Library contract'): False, bp.title_key('Fire on Brockley Road'): True}
+        bp.use_outlet_posts(state, queue, self.NOW, fetcher=lambda u: '{"feed": []}', asker=asker)
+        self.assertEqual([i['title'] for i in queue], ['Fire on Brockley Road'])
+        queue = [self.news(self.SAL, 3)]                  # next run: answer remembered
+        bp.use_outlet_posts(state, queue, self.NOW, fetcher=lambda u: '{"feed": []}', asker=asker)
+        self.assertEqual((queue, asked), ([], [2]))
+
+    def test_after_a_day_posts_our_own(self):
+        queue = [self.news(self.SAL, 25)]
+        bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: '{"feed": []}',
+                            asker=lambda s: self.fail('asked'))
+        self.assertEqual(queue[0]['kind'], 'news')
+
+    def test_failed_check_waits_and_unreadable_feed_does_not(self):
+        queue = [self.news(self.SAL, 2)]
+        bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: '{"feed": []}', asker=lambda s: None)
+        self.assertEqual(queue, [])
+        queue = [self.news(self.SAL, 2)]
+        bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: None, asker=lambda s: self.fail('asked'))
+        self.assertEqual(queue[0]['kind'], 'news')
+
+    def test_other_outlets_untouched(self):
+        queue = [self.news('https://ladywell.live/x', 1, outlet='Ladywell Live')]
+        bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: self.fail('fetched'))
+        self.assertEqual(queue[0]['kind'], 'news')
