@@ -1157,6 +1157,20 @@ def send(client, item):
     return client.send_post(text=post_text(item), embed=embed, langs=['en'])
 
 
+def linked_text(tb, text, links):
+    """Adds text to tb with each [words, url] in links made a link, matched
+    in order from where the last one ended; words not found stay plain."""
+    at = 0
+    for words, url in links:
+        i = text.find(words, at)
+        if i < 0:
+            continue
+        tb.text(text[at:i])
+        tb.link(words, url)
+        at = i + len(words)
+    tb.text(text[at:])
+
+
 def post_text(item):
     """The post's text with its hashtags as real tag facets: a '#word' sent
     as plain text reaches no hashtag feed (everycarnegie, 29 August 2026;
@@ -1168,7 +1182,7 @@ def post_text(item):
     # "Lewisham · Eastlondonlines" label only repeated the card. item['text']
     # keeps the label for logs and the review mail's list.
     text = '' if item.get('kind') == 'news' and not item.get('ai') else item['text']
-    tb.text(text)
+    linked_text(tb, text, item.get('links', []))
     sep = '\n' if text else ''
     if item.get('coverage'):
         outlet, link = item['coverage']
@@ -1899,8 +1913,13 @@ def planning_item(now, state, fetcher=planning_fetch):
         shown += 1
     if shown < len(lines):
         text += f'\n…and {len(lines) - shown} more'
+    # Each street shown links to its application's own page, his call 30
+    # November 2026: the portal's search can't be linked to (a search URL
+    # gives a 500 from outside), so the card alone led to an empty form.
+    links = [[planning_street(r['address']), r['url']] for r in (new + decided)[:shown]
+             if r['url'] != PLANNING_LINK]
     rest = [re.sub(r'^(?:✅|❌|📋) ', '', line).replace('🆕 ', 'New: ') for line in lines[shown:]]   # for the card
-    return {'kind': 'planning', 'for': key, 'text': fit(text), 'tags': SCHEDULED_TAGS, 'url': PLANNING_LINK,
+    return {'kind': 'planning', 'for': key, 'text': fit(text), 'links': links, 'tags': SCHEDULED_TAGS, 'url': PLANNING_LINK,
             'new_ids': [r['id'] for r in new], 'decided_ids': [r['id'] for r in decided],
             'card': (f'SE4 planning applications, {label}',
                      ('The rest: ' + '; '.join(rest) + '. ' if rest else '')

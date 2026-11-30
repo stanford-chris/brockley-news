@@ -1753,6 +1753,18 @@ class TestPlanning(unittest.TestCase):
             self.assertEqual(bp.short_what(desc, address), want)
         self.assertEqual(bp.short_address('RETAIL UNIT, 16 COULGATE STREET, LONDON, SE4 '), 'Retail Unit, 16 Coulgate Street')
 
+    def test_each_street_links_to_its_application(self):
+        it = bp.planning_item(self.MONDAY, {}, self.feed(self.OLD, self.NEW, self.REFUSED))
+        self.assertEqual(it['links'], [['Merritt Road', 'https://planning.lewisham.gov.uk/L-2'],
+                                       ['Crofton Park Road', 'https://planning.lewisham.gov.uk/L-3']])
+        tb = bp.post_text(it)
+        self.assertEqual(tb.build_text().split('\n\n')[1], '🆕 Merritt Road: single storey rear extension\n'
+                                                            '❌ Refused: Crofton Park Road, certificate of lawful development')
+        links = [(f.features[0].uri, tb.build_text().encode()[f.index.byte_start:f.index.byte_end].decode())
+                 for f in tb.build_facets() if hasattr(f.features[0], 'uri')]
+        self.assertEqual(links, [('https://planning.lewisham.gov.uk/L-2', 'Merritt Road'),
+                                 ('https://planning.lewisham.gov.uk/L-3', 'Crofton Park Road')])
+
     def test_lines_name_the_street_not_the_house(self):
         for address, want in [('12 Darfield Road', 'Darfield Road'), ('85A Foxberry Road', 'Foxberry Road'),
                               ('Lower Flat, 28 Vesta Road', 'Vesta Road'), ('240-242 Brockley Road', 'Brockley Road'),
