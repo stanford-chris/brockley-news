@@ -1842,12 +1842,21 @@ def planning_week(london_date):
     return monday.isoformat(), f'week to {sunday.day} {sunday:%B}'
 
 
+def planning_street(address):
+    """The street alone, his call 30 November 2026, so a post never points at one
+    house: 'Lower Flat, 28 Vesta Road' -> 'Vesta Road', '240-242 Brockley Road'
+    -> 'Brockley Road'. The last comma part, any leading house number dropped."""
+    last = address.rsplit(',', 1)[-1].strip()
+    return re.sub(r'^\d[\w-]*\s+', '', last) or address
+
+
 def planning_line(r, decided):
+    street = planning_street(r['address'])
     if decided:
         mark = {'approved': '✅ Approved', 'refused': '❌ Refused'}.get(r['decision'].lower(),
                                                                        f"📋 {r['decision'] or 'Decided'}")
-        return f"{mark}: {r['address']}, {r['what']}"
-    return f"🆕 {r['address']}: {r['what']}"
+        return f"{mark}: {street}, {r['what']}"
+    return f"🆕 {street}: {r['what']}"
 
 
 def planning_item(now, state, fetcher=planning_fetch):
@@ -1877,7 +1886,8 @@ def planning_item(now, state, fetcher=planning_fetch):
     split = ', '.join(f'{n} {k}' for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
     head = (f'🏗️ SE4 planning, {label}: {len(new)} new application{"s" if len(new) != 1 else ""}'
             f', {len(decided)} decided' + (f' ({split})' if decided else '') + '.')
-    lines = [planning_line(r, True) for r in decided] + [planning_line(r, False) for r in new]
+    # New applications first, his call 30 November 2026: they are still open to comment.
+    lines = [planning_line(r, False) for r in new] + [planning_line(r, True) for r in decided]
     limit = POST_LIMIT - TAG_LIMIT
     text, shown = head, 0
     for i, line in enumerate(lines):

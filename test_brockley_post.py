@@ -1695,8 +1695,8 @@ class TestPlanning(unittest.TestCase):
         state = {}
         it = bp.planning_item(self.MONDAY, state, self.feed(self.OLD, self.NEW, self.REFUSED, self.ELSEWHERE))
         self.assertEqual(it['text'], '🏗️ SE4 planning, week to 29 November: 1 new application, 1 decided (1 refused).\n\n'
-                                     '❌ Refused: 99 Crofton Park Road, certificate of lawful development\n'
-                                     '🆕 82 Merritt Road: single storey rear extension')
+                                     '🆕 Merritt Road: single storey rear extension\n'
+                                     '❌ Refused: Crofton Park Road, certificate of lawful development')
         self.assertEqual((it['new_ids'], it['decided_ids'], it['for']), (['L-2'], ['L-3'], '2026-11-30'))
         self.assertEqual(state['planning_new'], ['L-1', 'L-3'])   # seeded: submitted before the week
 
@@ -1716,7 +1716,7 @@ class TestPlanning(unittest.TestCase):
                                '25/11/2026', '27/11/2026', 'Approved')
         it = bp.planning_item(self.MONDAY, state, self.feed(decided))
         self.assertIn('0 new applications, 1 decided (1 approved)', it['text'])
-        self.assertIn('✅ Approved: 82 Merritt Road, rear extension', it['text'])
+        self.assertIn('✅ Approved: Merritt Road, rear extension', it['text'])
 
     def test_long_week_says_how_many_more_and_card_carries_them(self):
         hits = [planning_hit(f'L-{n}', f'{n} LONG STREET NAME ROAD, LONDON, SE4 1AA',
@@ -1752,6 +1752,13 @@ class TestPlanning(unittest.TestCase):
         for desc, address, want in cases:
             self.assertEqual(bp.short_what(desc, address), want)
         self.assertEqual(bp.short_address('RETAIL UNIT, 16 COULGATE STREET, LONDON, SE4 '), 'Retail Unit, 16 Coulgate Street')
+
+    def test_lines_name_the_street_not_the_house(self):
+        for address, want in [('12 Darfield Road', 'Darfield Road'), ('85A Foxberry Road', 'Foxberry Road'),
+                              ('Lower Flat, 28 Vesta Road', 'Vesta Road'), ('240-242 Brockley Road', 'Brockley Road'),
+                              ('Flat 15, Leigh Court, 213 Lewisham Way', 'Lewisham Way'),
+                              ('Craig Court, Wickham Road', 'Wickham Road'), ('St Asaph Road', 'St Asaph Road')]:
+            self.assertEqual(bp.planning_street(address), want)
 
     def test_card_review_id(self):
         it = bp.planning_item(self.MONDAY, {}, self.feed(self.NEW))
