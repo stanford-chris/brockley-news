@@ -1140,7 +1140,10 @@ def send(client, item):
     if item['kind'] == 'repost':
         return client.repost(item['for'], item['cid'])
     if not item.get('url'):                     # a text post (the weather): no card
-        return client.send_post(text=post_text(item), langs=['en'])
+        root = client.send_post(text=post_text(item), langs=['en'])
+        if item.get('replies'):
+            send_replies(client, root, item['replies'])
+        return root
     title, description, image_url = item.get('card') or card_fields(item)
     thumb = None
     data = card_image(item, image_url)
@@ -1155,6 +1158,25 @@ def send(client, item):
     embed = models.AppBskyEmbedExternal.Main(external=models.AppBskyEmbedExternal.External(
         uri=item['url'], title=title, description=description, thumb=thumb))
     return client.send_post(text=post_text(item), embed=embed, langs=['en'])
+
+
+def send_replies(client, root, replies):
+    """Posts replies as a thread under root, each under the one before. A
+    failure stops the thread but raises nothing: the first post is up, and
+    raising would leave it unmarked, to be posted again next run."""
+    from atproto import client_utils, models
+    ref = models.create_strong_ref(root)
+    parent = ref
+    for r in replies:
+        tb = client_utils.TextBuilder()
+        linked_text(tb, r['text'], r.get('links', []))
+        try:
+            sent = client.send_post(text=tb, langs=['en'],
+                                    reply_to=models.AppBskyFeedPost.ReplyRef(root=ref, parent=parent))
+        except Exception as exc:
+            print(f'  thread stopped, reply not posted: {exc}')
+            return
+        parent = models.create_strong_ref(sent)
 
 
 def linked_text(tb, text, links):
@@ -1742,6 +1764,8 @@ PLANNING_LINK = 'https://planning.lewisham.gov.uk/online-applications/'
 PLANNING_FROM_HOUR = 9           # Mondays, first run from 9:00 London
 PLANNING_WINDOW = '60d'          # how far back each query looks
 PLANNING_SEED_DAYS = 7
+PLANNING_MORE = '\n🧵 More below'
+PLANNING_CREDIT = 'From the London Planning Datahub.'
 PLANNING_FIELDS = ['id', 'site_name', 'description', 'decision', 'decision_date', 'valid_date',
                    'url_planning_app', 'application_type_full']
 # Procedural types read badly from their descriptions ("details submitted
@@ -1902,28 +1926,34 @@ def planning_item(now, state, fetcher=planning_fetch):
             f', {len(decided)} decided' + (f' ({split})' if decided else '') + '.')
     # New applications first, his call 30 November 2026: they are still open to comment.
     lines = [planning_line(r, False) for r in new] + [planning_line(r, True) for r in decided]
-    limit = POST_LIMIT - TAG_LIMIT
-    text, shown = head, 0
-    for i, line in enumerate(lines):
-        more = len(lines) - i - 1
-        tail = f'\n…and {more} more' if more else ''
-        if len(text + '\n\n' * (i == 0) + ('\n' if i else '') + line + tail) > limit:
-            break
-        text += ('\n\n' if i == 0 else '\n') + line
-        shown += 1
-    if shown < len(lines):
-        text += f'\n…and {len(lines) - shown} more'
-    # Each street shown links to its application's own page, his call 30
-    # November 2026: the portal's search can't be linked to (a search URL
-    # gives a 500 from outside), so the card alone led to an empty form.
-    links = [[planning_street(r['address']), r['url']] for r in (new + decided)[:shown]
-             if r['url'] != PLANNING_LINK]
-    rest = [re.sub(r'^(?:✅|❌|📋) ', '', line).replace('🆕 ', 'New: ') for line in lines[shown:]]   # for the card
-    return {'kind': 'planning', 'for': key, 'text': fit(text), 'links': links, 'tags': SCHEDULED_TAGS, 'url': PLANNING_LINK,
-            'new_ids': [r['id'] for r in new], 'decided_ids': [r['id'] for r in decided],
-            'card': (f'SE4 planning applications, {label}',
-                     ('The rest: ' + '; '.join(rest) + '. ' if rest else '')
-                     + 'Search and comment on Lewisham planning applications. From the London Planning Datahub.', '')}
+    # Threaded, his call 30 November 2026: the first post carries the headline
+    # and what fits beside the tags, replies (no tags) the rest, so every
+    # application is in the feed and linked. No link card: it could only lead
+    # to the portal's empty search form.
+    recs = new + decided
+    posts, cur = [[head, []]], head
+    for r, line in zip(recs, lines):
+        room = (POST_LIMIT - TAG_LIMIT - len(PLANNING_MORE)) if len(posts) == 1 else POST_LIMIT
+        joined = cur + ('\n\n' if cur == head else '\n') + line if cur else line
+        if len(joined) > room:
+            posts.append(['', []])
+            joined = line
+        cur = joined
+        posts[-1][0] = cur
+        if r['url'] != PLANNING_LINK:
+            posts[-1][1].append([planning_street(r['address']), r['url']])
+    if len(posts) > 1:
+        posts[0][0] += PLANNING_MORE
+    last = posts[-1]
+    room = (POST_LIMIT - TAG_LIMIT) if len(posts) == 1 else POST_LIMIT
+    if len(last[0] + '\n\n' + PLANNING_CREDIT) <= room:
+        last[0] += '\n\n' + PLANNING_CREDIT
+    else:
+        posts.append([PLANNING_CREDIT, []])
+    (text, links), replies = posts[0], [{'text': t, 'links': l} for t, l in posts[1:]]
+    return {'kind': 'planning', 'for': key, 'text': text, 'links': links, 'replies': replies,
+            'tags': SCHEDULED_TAGS, 'card': ('', ''),
+            'new_ids': [r['id'] for r in new], 'decided_ids': [r['id'] for r in decided]}
 
 
 def add_planning(state, queue, now, held, item_for=planning_item):
@@ -3122,6 +3152,8 @@ def review_mail(state, new, now):
         # News drafts got their card in add_lines; food premises ones get it here.
         item.setdefault('card', card_fields(item))
         body = post_text(item).build_text()
+        for reply in item.get('replies', []):     # a threaded post: the replies under it
+            body += '\n\n↳ ' + reply['text'].replace('\n', '\n   ')
         image = card_image(item, item['card'][2] if item['kind'] in ('news',) + PHOTO_CARD else '')
         if image and len(image) > MAX_IMAGE_BYTES:
             image = shrink_image(image)

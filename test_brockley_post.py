@@ -1696,7 +1696,9 @@ class TestPlanning(unittest.TestCase):
         it = bp.planning_item(self.MONDAY, state, self.feed(self.OLD, self.NEW, self.REFUSED, self.ELSEWHERE))
         self.assertEqual(it['text'], '🏗️ SE4 planning, week to 29 November: 1 new application, 1 decided (1 refused).\n\n'
                                      '🆕 Merritt Road: single storey rear extension\n'
-                                     '❌ Refused: Crofton Park Road, certificate of lawful development')
+                                     '❌ Refused: Crofton Park Road, certificate of lawful development\n\n'
+                                     'From the London Planning Datahub.')
+        self.assertEqual(it['replies'], [])
         self.assertEqual((it['new_ids'], it['decided_ids'], it['for']), (['L-2'], ['L-3'], '2026-11-30'))
         self.assertEqual(state['planning_new'], ['L-1', 'L-3'])   # seeded: submitted before the week
 
@@ -1718,16 +1720,48 @@ class TestPlanning(unittest.TestCase):
         self.assertIn('0 new applications, 1 decided (1 approved)', it['text'])
         self.assertIn('✅ Approved: Merritt Road, rear extension', it['text'])
 
-    def test_long_week_says_how_many_more_and_card_carries_them(self):
+    def long_week(self):
         hits = [planning_hit(f'L-{n}', f'{n} LONG STREET NAME ROAD, LONDON, SE4 1AA',
                              f'Single storey rear extension with roof terrace at {n} Long Street Name Road', '25/11/2026')
                 for n in range(10, 20)]
-        it = bp.planning_item(self.MONDAY, {'planning_new': [], 'planning_decided': []}, self.feed(*hits))
+        return bp.planning_item(self.MONDAY, {'planning_new': [], 'planning_decided': []}, self.feed(*hits))
+
+    def test_long_week_threads_every_application(self):
+        it = self.long_week()
         self.assertLessEqual(len(it['text']), bp.POST_LIMIT - bp.TAG_LIMIT)
-        shown = it['text'].count('🆕')
-        self.assertTrue(it['text'].endswith(f'…and {10 - shown} more'))
-        self.assertTrue(it['card'][1].startswith('The rest: New: '))
-        self.assertEqual(it['card'][1].count('New: '), 10 - shown)
+        self.assertTrue(it['text'].endswith('🧵 More below'))
+        self.assertTrue(it['replies'])
+        for r in it['replies']:
+            self.assertLessEqual(len(r['text']), bp.POST_LIMIT)
+        posts = [it] + it['replies']
+        self.assertEqual(sum(p['text'].count('🆕') for p in posts), 10)          # every one, once
+        self.assertEqual(sum(len(p['links']) for p in posts), 10)
+        self.assertTrue(it['replies'][-1]['text'].endswith('From the London Planning Datahub.'))
+        self.assertNotIn('url', it)                                             # no link card
+
+    def test_thread_posts_each_reply_under_the_last(self):
+        it = self.long_week()
+        from atproto import models
+
+        class Client:
+            def __init__(self):
+                self.sent = []
+
+            def send_post(self, text, langs, reply_to=None, embed=None):
+                n = len(self.sent)
+                self.sent.append((text, reply_to, embed))
+                if n == 2:
+                    raise RuntimeError('network')
+                return models.ComAtprotoRepoCreateRecord.Response(uri=f'at://did:x/app.bsky.feed.post/{n}', cid=f'c{n}')
+
+        c = Client()
+        bp.send(c, it)
+        self.assertGreaterEqual(len(it['replies']), 2)
+        self.assertEqual((c.sent[0][1], c.sent[0][2]), (None, None))           # no card, not a reply
+        self.assertEqual((c.sent[1][1].root.uri, c.sent[1][1].parent.uri), ('at://did:x/app.bsky.feed.post/0',) * 2)
+        self.assertEqual((c.sent[2][1].root.uri, c.sent[2][1].parent.uri),
+                         ('at://did:x/app.bsky.feed.post/0', 'at://did:x/app.bsky.feed.post/1'))
+        self.assertEqual(len(c.sent), 3)            # the failed reply stops the thread, nothing raised
 
     def test_only_mondays_from_nine(self):
         called = []
@@ -1776,7 +1810,6 @@ class TestPlanning(unittest.TestCase):
         it = bp.planning_item(self.MONDAY, {}, self.feed(self.NEW))
         self.assertEqual(rv.item_id(it), 'planning:2026-11-30')
         self.assertIsNone(bp.card_image(it, ''))
-        self.assertEqual(bp.card_fields(it)[0], 'SE4 planning applications, week to 29 November')
 
 
 class TestTfL(unittest.TestCase):

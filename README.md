@@ -13,7 +13,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | First hygiene rating | When it appears | A follow-up for a place announced while awaiting inspection |
 | Weather | Daily, 5:30 a.m. London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
-| Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a text post above a link to Lewisham's planning search |
+| Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a thread: the first post and replies, each street linked to its application |
 | Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
 | Bus disruptions | When one near Brockley appears | TfL's notice for routes 122, 171, 172, 343, 484, N171 and N343, when it names the area or a road they use nearby |
 | Southern trains | When a disruption on Brockley's route appears | National Rail's one-line summary of a Southern disruption naming a station between London Bridge and West Croydon |
@@ -65,7 +65,7 @@ From the Environment Agency's open flood-monitoring API, for five areas that tou
 
 ### Planning digest
 
-From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open `api-guest` search, no key), Lewisham applications whose site address contains SE4 (the postcode field is empty in the data). Once a week it lists what was submitted or decided since the last digest: refusals first, then approvals, then new applications, as many as fit, then "…and N more", with the rest in the link card's description. Descriptions are cut mechanically to what is being done ("single storey rear extension"), and procedural applications (conditions, amendments, certificates) are named by type. What is new is tracked by application id, because the Datahub's `last_updated` changes for every record on a bulk sync. The first check records everything submitted or decided before the last seven days, so the first digest covers one week. The Datahub's API states no licence.
+From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open `api-guest` search, no key), Lewisham applications whose site address contains SE4 (the postcode field is empty in the data). Once a week it lists what was submitted or decided since the last digest: new applications first (still open to comment), then refusals, then approvals. Each line names the street, not the house, and the street links to the application's own page on Lewisham's portal (the portal's search results can't be linked to). What fits beside the tags goes in the first post, which ends "🧵 More below"; the rest follow as replies, the last crediting the Datahub. Descriptions are cut mechanically to what is being done ("single storey rear extension"), and procedural applications (conditions, amendments, certificates) are named by type. What is new is tracked by application id, because the Datahub's `last_updated` changes for every record on a bulk sync. The first check records everything submitted or decided before the last seven days, so the first digest covers one week. The Datahub's API states no licence.
 
 ### Windrush line and road works
 
