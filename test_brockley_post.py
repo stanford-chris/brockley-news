@@ -1838,14 +1838,64 @@ class TestTfL(unittest.TestCase):
     def test_new_disruption_posts_once_in_tfl_words(self):
         state = {'windrush': []}
         q = self.run_line(state, self.PART)
-        self.assertEqual(q[0]['text'], '🚆 Windrush line: Part Closure\n\nSaturday 28 and Sunday 29 November, no service '
+        self.assertEqual(q[0]['text'], '🚆 Windrush line: part closure\n\nSaturday 28 and Sunday 29 November, no service '
                                        'between Highbury & Islington and New Cross Gate.')
         bp.mark_posted(state, q[0], NOW)
         reworded = dict(self.PART, reason='WINDRUSH LINE: reworded, same closure.')
         self.assertEqual(self.run_line(state, reworded), [])
 
+    NIGHTLY = {'statusSeverity': 5, 'statusSeverityDescription': 'Part Closure',
+               'reason': 'WINDRUSH LINE: Monday 30 November, Tuesday 1, Wednesday 2 and Thursday 3 December, after 2215 '
+                         'each evening, no service between Sydenham and West Croydon.',
+               'validityPeriods': [{'fromDate': '2026-11-30T22:15:00Z'}]}
+    CLOSED = {'statusSeverity': 20, 'statusSeverityDescription': 'Service Closed',
+              'reason': 'Service will resume later this morning.'}
+    DELAYS = {'statusSeverity': 9, 'statusSeverityDescription': 'Minor Delays',
+              'reason': 'WINDRUSH LINE: Minor delays due to an earlier signal failure.',
+              'validityPeriods': [{'fromDate': '2026-11-30T08:00:00Z'}]}
+
+    def test_a_nightly_closure_posts_once_with_no_all_clear(self):
+        # 30 November and 1 December as they happened: six posts then, one now.
+        state = {'windrush': []}
+        posts = []
+        night2 = dict(self.NIGHTLY, validityPeriods=[{'fromDate': '2026-12-01T22:15:00Z'}])
+        for statuses in [(self.NIGHTLY,), (dict(self.NIGHTLY, validityPeriods=[{'fromDate': '2026-12-01T00:00:00Z'}]),),
+                         (self.CLOSED,), (self.GOOD,), (night2,), (self.CLOSED,), (self.GOOD,)]:
+            for item in self.run_line(state, *statuses):
+                posts.append(item['text'])
+                bp.mark_posted(state, item, NOW)
+        self.assertEqual(posts, ['🚆 Windrush line: part closure\n\nMonday 30 November, Tuesday 1, Wednesday 2 and '
+                                 'Thursday 3 December, after 10:15 p.m. each evening, no service between Sydenham '
+                                 'and West Croydon.'])
+
+    def test_service_closed_alone_is_not_news(self):
+        self.assertEqual(self.run_line({'windrush': []}, self.CLOSED), [])
+
+    def test_seen_notices_are_forgotten_after_a_week(self):
+        state = {'windrush': [], 'windrush_seen': {'Part Closure:x': '2026-11-01'}}
+        self.run_line(state, self.GOOD)
+        self.assertEqual(state['windrush_seen'], {})
+
+    def test_good_service_after_delays(self):
+        state = {'windrush': []}
+        q = self.run_line(state, self.DELAYS)
+        bp.mark_posted(state, q[0], NOW)
+        q = self.run_line(state, self.GOOD)
+        self.assertTrue(q[0]['text'].startswith('✅ Windrush line: good service'))
+
+    def test_cut_ends_on_a_whole_word(self):
+        long = dict(self.PART, reason='WINDRUSH LINE: ' + 'divert ' * 60)
+        text = self.run_line({'windrush': []}, long)[0]['text']
+        self.assertTrue(text.endswith('divert…'))
+
+    def test_bare_and_colon_times(self):
+        self.assertEqual(bp.clock_times('Nightly, between 21:00 - 05:00 from 30 November 2026, route 2215'),
+                         'Nightly, between 9 p.m. - 5 a.m. from 30 November 2026, route 2215')
+        self.assertEqual(bp.clock_times('after 2215 each evening, until 0530'), 'after 10:15 p.m. each evening, until 5:30 a.m.')
+        self.assertEqual(bp.clock_times('Until 29 November, 4:00 p.m.'), 'Until 29 November, 4:00 p.m.')
+
     def test_good_service_after_an_announced_disruption(self):
-        state = {'windrush': ['Part Closure:2026-11-28T01:00:00Z']}
+        state = {'windrush': ['Minor Delays:2026-11-28T01:00:00Z']}
         q = self.run_line(state, self.GOOD)
         self.assertTrue(q[0]['text'].startswith('✅ Windrush line: good service'))
         bp.mark_posted(state, q[0], NOW)
@@ -2291,11 +2341,11 @@ def nr_fetcher(status=SOUTHERN_STATUS, pages=None):
 
 class TestSouthern(unittest.TestCase):
     def test_times_in_house_style(self):
-        self.assertEqual(bp.nr_times('No trains until approximately 10:30.'),
+        self.assertEqual(bp.clock_times('No trains until approximately 10:30.'),
                          'No trains until approximately 10:30 a.m.')
-        self.assertEqual(bp.nr_times('expected until 18:00'), 'expected until 6 p.m.')
-        self.assertEqual(bp.nr_times('from 00:00 to 12:00, the 07:42'), 'from 12 a.m. to 12 p.m., the 7:42 a.m.')
-        self.assertEqual(bp.nr_times('ref 10:30:00 and 25:00'), 'ref 10:30:00 and 25:00')   # not clock times
+        self.assertEqual(bp.clock_times('expected until 18:00'), 'expected until 6 p.m.')
+        self.assertEqual(bp.clock_times('from 00:00 to 12:00, the 07:42'), 'from 12 a.m. to 12 p.m., the 7:42 a.m.')
+        self.assertEqual(bp.clock_times('ref 10:30:00 and 25:00'), 'ref 10:30:00 and 25:00')   # not clock times
 
     def run_s(self, state, **kw):
         queue = []

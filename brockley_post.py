@@ -924,6 +924,7 @@ def mark_posted(state, item, now):
         state['air'] = {'band': item['band'], 'low_since': None}
     elif item['kind'] == 'windrush':
         state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
+        state.setdefault('windrush_seen', {}).update(dict.fromkeys(item.get('seen', []), now.date().isoformat()))
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
     elif item['kind'] == 'rescue':
@@ -2004,10 +2005,54 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
     """head and body, the body cut to fit. The TfL credit rides in the link
     card, which every TfL post has, not the text: his call, 1 December 2026
     (TfL's terms ask for the statement, not where it goes)."""
-    tail = ''
-    room = limit - len(head) - len(tail) - 2
-    body = body if len(body) <= room else body[:room - 1].rstrip() + '…'
-    return f'{head}\n\n{body}{tail}'
+    body = clock_times(body)
+    room = limit - len(head) - 2
+    if len(body) > room:
+        cut = body[:room - 1]
+        if ' ' in cut[-40:]:                                    # end on a whole word
+            cut = cut[:cut.rindex(' ')]
+        body = cut.rstrip(' ,;:-–') + '…'
+    return f'{head}\n\n{body}'
+
+
+# TfL and National Rail write a 24-hour clock ("after 2215", "21:00 - 05:00",
+# "until 18:00"); posts write the Met Office style instead, "10:15 p.m.", his
+# call 1 December 2026. A bare four-figure time only counts after a word that
+# introduces one, so years and route numbers are left alone; a time already
+# in house style ("4:00 p.m.") is left alone too.
+CLOCK_RE = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])(?!\s*[ap]\.m\.)')
+BARE_CLOCK_RE = re.compile(r'\b(after|before|from|until|till|by|at|between|and|to|-)(\s+)([01]\d|2[0-3])([0-5]\d)\b(?!\s*[ap]\.m\.)',
+                           re.I)
+
+
+def clock_times(text):
+    """24-hour times in house style: '18:00' -> '6 p.m.', 'after 2215' -> 'after 10:15 p.m.'."""
+    def hm(h, m):
+        return met_clock(datetime(2000, 1, 1, int(h), int(m)))
+    out = CLOCK_RE.sub(lambda m: hm(m[1], m[2]), text)
+    out = BARE_CLOCK_RE.sub(lambda m: f'{m[1]}{m[2]}{hm(m[3], m[4])}', out)
+    return out.replace('.m..', '.m.')                     # a time ending the sentence
+
+
+# Fixes, his call 1 December 2026, after a week's planned closure (Sydenham to
+# West Croydon after 10:15 p.m. each night) posted six times in two nights:
+# "Service Closed" is the line shutting for the night, every night, so it is
+# not news; a notice counts as seen for WINDRUSH_SEEN_DAYS by its wording OR
+# its start (TfL moves the start each night, and sometimes rewords); and the
+# "good service" post follows delays only, since a planned closure's notice
+# already says when it applies.
+WINDRUSH_ROUTINE = ('Good Service', 'Service Closed')
+WINDRUSH_NO_ALL_CLEAR = ('Planned Closure', 'Part Closure', 'Closed', 'Part Closed')
+WINDRUSH_SEEN_DAYS = 7
+
+
+def windrush_reason(st):
+    return ' '.join(re.sub(r'^\s*WINDRUSH LINE:\s*', '', st.get('reason') or '', flags=re.I).split())
+
+
+def windrush_seen_keys(key, st):
+    """The start key and the wording key: either one seen means already posted."""
+    return [key, f"{st.get('statusSeverityDescription')}|{windrush_reason(st)}"]
 
 
 def add_windrush(state, queue, now, held, fetcher=fetch):
@@ -2021,16 +2066,24 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
         return
     current = {}
     for st in statuses:
-        if st.get('statusSeverity') == 10:                       # Good Service
+        if st.get('statusSeverityDescription') in WINDRUSH_ROUTINE:
             continue
         start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
         current[f"{st.get('statusSeverityDescription')}:{start}"] = st
+    seen = state.setdefault('windrush_seen', {})
+    for k in [k for k, day in seen.items() if day < (now - timedelta(days=WINDRUSH_SEEN_DAYS)).date().isoformat()]:
+        del seen[k]
     if 'windrush' not in state:
         state['windrush'] = sorted(current)
+        for key, st in current.items():
+            seen.update(dict.fromkeys(windrush_seen_keys(key, st), now.date().isoformat()))
         print(f'Windrush line: first check, recorded {len(current)} disruptions, posting nothing')
         return
     posted = state['windrush']
     if not current and posted:
+        if all(k.split(':', 1)[0] in WINDRUSH_NO_ALL_CLEAR for k in posted):
+            state['windrush'] = []                              # a planned closure ended as it said it would
+            return
         item = {'kind': 'windrush', 'for': 'good:' + ','.join(posted), 'key': None,
                 'text': tfl_text('✅ Windrush line: good service', 'The disruption has cleared.'),
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
@@ -2043,10 +2096,13 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
     for key, st in current.items():
         if key in posted:
             continue
-        reason = ' '.join(re.sub(r'^\s*WINDRUSH LINE:\s*', '', st.get('reason') or '', flags=re.I).split())
-        item = {'kind': 'windrush', 'for': key, 'key': key,
-                'text': tfl_text(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption')}",
-                                 reason or 'See TfL for details.'),
+        keys = windrush_seen_keys(key, st)
+        if any(k in seen for k in keys):                        # same notice, another night or a new start
+            posted.append(key)
+            continue
+        item = {'kind': 'windrush', 'for': key, 'key': key, 'seen': keys,
+                'text': tfl_text(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption').lower()}",
+                                 windrush_reason(st) or 'See TfL for details.'),
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
         if f'windrush:{key}' not in held:
@@ -2224,15 +2280,6 @@ SOUTHERN_STATIONS = ('London Bridge', 'New Cross Gate', 'Brockley', 'Honor Oak P
 SOUTHERN_RE = re.compile(r'\b(?:' + '|'.join(re.escape(s) for s in SOUTHERN_STATIONS) + r')\b', re.I)
 NR_LINK_RE = re.compile(r'https?://www\.nationalrail\.co\.uk/(?:service-)?disruptions/([\w-]+)/?')
 NR_CREDIT = 'National Rail Enquiries'
-NR_TIME_RE = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])')
-
-
-def nr_times(text):
-    """National Rail's 24-hour times in house style, as the Met Office posts
-    write them: 'until 18:00' -> 'until 6 p.m.', '10:30' -> '10:30 a.m.'.
-    His call, 1 December 2026."""
-    out = NR_TIME_RE.sub(lambda m: met_clock(datetime(2000, 1, 1, int(m[1]), int(m[2]))), text)
-    return out.replace('.m..', '.m.')                     # a time ending the sentence
 
 
 def nr_incident(url, fetcher=fetch):
@@ -2279,7 +2326,7 @@ def add_southern(state, queue, now, held, fetcher=fetch):
             posted.append(slug)                                 # elsewhere on Southern: never ours
             continue
         queue.insert(0, {'kind': 'southern', 'for': slug, 'tags': SCHEDULED_TAGS, 'url': url,
-                         'text': fit(f'🚆 Southern: {nr_times(summary).rstrip(".")}.'),   # credit is in the card
+                         'text': fit(f'🚆 Southern: {clock_times(summary).rstrip(".")}.'),   # credit is in the card
                          'card': (f'Southern: {place or "disruption"}',
                                   f'{NR_CREDIT}. Powered by TfL Open Data.', '')})
 
