@@ -2304,7 +2304,7 @@ class TestSouthern(unittest.TestCase):
         q = self.run_s(state)
         self.assertEqual([i['for'] for i in q], ['forest-hill-20261201'])
         self.assertEqual(q[0]['text'], '🚆 Southern: Disruption between London Bridge and Norwood Junction '
-                                       'expected until 18:00.\n\nNational Rail Enquiries')
+                                       'expected until 18:00.')
         self.assertEqual(q[0]['url'], 'https://www.nationalrail.co.uk/disruptions/forest-hill-20261201/')
         self.assertEqual(bp.card_fields(q[0])[0], 'Southern: Forest Hill')
         self.assertIn('horsham-20261201', state['southern'])          # elsewhere: remembered, never posted

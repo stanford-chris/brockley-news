@@ -2268,7 +2268,7 @@ def add_southern(state, queue, now, held, fetcher=fetch):
             posted.append(slug)                                 # elsewhere on Southern: never ours
             continue
         queue.insert(0, {'kind': 'southern', 'for': slug, 'tags': SCHEDULED_TAGS, 'url': url,
-                         'text': fit(f'🚆 Southern: {summary.rstrip(".")}.\n\n{NR_CREDIT}'),
+                         'text': fit(f'🚆 Southern: {summary.rstrip(".")}.'),   # credit is in the card
                          'card': (f'Southern: {place or "disruption"}',
                                   f'{NR_CREDIT}. Powered by TfL Open Data.', '')})
 
