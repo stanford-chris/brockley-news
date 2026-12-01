@@ -2222,6 +2222,15 @@ SOUTHERN_STATIONS = ('London Bridge', 'New Cross Gate', 'Brockley', 'Honor Oak P
 SOUTHERN_RE = re.compile(r'\b(?:' + '|'.join(re.escape(s) for s in SOUTHERN_STATIONS) + r')\b', re.I)
 NR_LINK_RE = re.compile(r'https?://www\.nationalrail\.co\.uk/(?:service-)?disruptions/([\w-]+)/?')
 NR_CREDIT = 'National Rail Enquiries'
+NR_TIME_RE = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])')
+
+
+def nr_times(text):
+    """National Rail's 24-hour times in house style, as the Met Office posts
+    write them: 'until 18:00' -> 'until 6 p.m.', '10:30' -> '10:30 a.m.'.
+    His call, 1 December 2026."""
+    out = NR_TIME_RE.sub(lambda m: met_clock(datetime(2000, 1, 1, int(m[1]), int(m[2]))), text)
+    return out.replace('.m..', '.m.')                     # a time ending the sentence
 
 
 def nr_incident(url, fetcher=fetch):
@@ -2268,7 +2277,7 @@ def add_southern(state, queue, now, held, fetcher=fetch):
             posted.append(slug)                                 # elsewhere on Southern: never ours
             continue
         queue.insert(0, {'kind': 'southern', 'for': slug, 'tags': SCHEDULED_TAGS, 'url': url,
-                         'text': fit(f'🚆 Southern: {summary.rstrip(".")}.'),   # credit is in the card
+                         'text': fit(f'🚆 Southern: {nr_times(summary).rstrip(".")}.'),   # credit is in the card
                          'card': (f'Southern: {place or "disruption"}',
                                   f'{NR_CREDIT}. Powered by TfL Open Data.', '')})
 

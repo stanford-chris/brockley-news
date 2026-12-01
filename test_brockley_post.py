@@ -2289,6 +2289,13 @@ def nr_fetcher(status=SOUTHERN_STATUS, pages=None):
 
 
 class TestSouthern(unittest.TestCase):
+    def test_times_in_house_style(self):
+        self.assertEqual(bp.nr_times('No trains until approximately 10:30.'),
+                         'No trains until approximately 10:30 a.m.')
+        self.assertEqual(bp.nr_times('expected until 18:00'), 'expected until 6 p.m.')
+        self.assertEqual(bp.nr_times('from 00:00 to 12:00, the 07:42'), 'from 12 a.m. to 12 p.m., the 7:42 a.m.')
+        self.assertEqual(bp.nr_times('ref 10:30:00 and 25:00'), 'ref 10:30:00 and 25:00')   # not clock times
+
     def run_s(self, state, **kw):
         queue = []
         bp.add_southern(state, queue, NOW, set(), fetcher=nr_fetcher(**kw))
@@ -2304,7 +2311,7 @@ class TestSouthern(unittest.TestCase):
         q = self.run_s(state)
         self.assertEqual([i['for'] for i in q], ['forest-hill-20261201'])
         self.assertEqual(q[0]['text'], '🚆 Southern: Disruption between London Bridge and Norwood Junction '
-                                       'expected until 18:00.')
+                                       'expected until 6 p.m.')
         self.assertEqual(q[0]['url'], 'https://www.nationalrail.co.uk/disruptions/forest-hill-20261201/')
         self.assertEqual(bp.card_fields(q[0])[0], 'Southern: Forest Hill')
         self.assertIn('horsham-20261201', state['southern'])          # elsewhere: remembered, never posted
