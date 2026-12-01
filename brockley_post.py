@@ -1103,9 +1103,13 @@ def card_info(item):
 
 def card_image(item, image_url, fetcher=fetch, renderer=None):
     """Picture bytes for the link card, or None: the outlet's own picture for
-    news, a drawn card for food premises."""
+    news, a drawn card for food premises, a diversion map (brockley_map.py)
+    for a bus post."""
     if item['kind'] in ('news',) + PHOTO_CARD:
         return fetcher(urllib.parse.urljoin(item['url'], image_url), binary=True) if image_url else None
+    if item['kind'] == 'buses':                 # the diversion map, his pick 1 December 2026
+        import brockley_map
+        return (renderer or brockley_map.render)(item['map']) if item.get('map') else None
     drawn = ('property', 'fixmystreet')
     if item['kind'] in ('weather', 'repost') + TEMPLATED_CARD and item['kind'] not in drawn:
         return None
@@ -2378,7 +2382,7 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         if place:
             head += f': {place}'
         queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': bus_link(routes[0]),
-                         'text': tfl_text(head, body),
+                         'text': tfl_text(head, body), 'map': {'routes': routes, 'reason': reason},
                          'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
 
 

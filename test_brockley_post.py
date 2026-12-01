@@ -2567,6 +2567,13 @@ class TestBuses(unittest.TestCase):
         self.assertEqual(bp.bus_place("SPRULES ROAD, SE4: ROUTE 484 is on diversion")[0], 'Sprules Road')
         self.assertEqual(bp.bus_link('N171'), 'https://tfl.gov.uk/bus/status/?input=N171&lineIds=n171')
 
+    def test_the_card_draws_the_diversion_map(self):
+        it = self.run_b({'buses': []}, bus_status(('171', 6, LOCAL), ('172', 6, LOCAL)))[0]
+        self.assertEqual(it['map'], {'routes': ['171', '172'], 'reason': LOCAL})
+        self.assertEqual(bp.card_image(it, '', renderer=lambda spec: b'map:' + spec['reason'].encode()),
+                         b'map:' + LOCAL.encode())
+        self.assertIsNone(bp.card_image({'kind': 'buses'}, ''))          # queued before the map: none
+
     def test_urgent_and_review_id(self):
         it = self.run_b({'buses': []}, bus_status(('171', 6, LOCAL)))[0]
         self.assertIn('buses', bp.URGENT_KINDS)
@@ -2724,3 +2731,89 @@ class TestOutletPosts(unittest.TestCase):
         queue = [self.news('https://ladywell.live/x', 1, outlet='Ladywell Live')]
         bp.use_outlet_posts({}, queue, self.NOW, fetcher=lambda u: self.fail('fetched'))
         self.assertEqual(queue[0]['kind'], 'news')
+
+
+import io
+import urllib.parse
+
+import brockley_map as bm
+
+SPRULES = ("SPRULES ROAD, SE4: ROUTE 484 is on diversion towards Camberwell Green until 17:00 on 16 December 2026 "
+           "due to carriageway resurfacing works. Buses are diverted via Shardeloes Road and Vesta Road, missing "
+           "the stops 'Endwell Road' and 'Sprules Road'. Please allow extra time for your journey.")
+LEWISHAM = ("LEWISHAM HIGH STREET, SE13 - Nightly, between 21:00 - 05:00 from 30 November 2026 until 05 December "
+            "2026, ROUTES 484 P4 will be on diversion via Lee High Road, Eltham Road, A20 Sidcup Road, Westhorne "
+            "Avenue and Lee High Road.")
+
+
+def map_fetcher(roads, log=None):
+    """TfL's 484 both ways (a line along -0.04, two stops a side), and
+    Nominatim answering from `roads`: {name: [(name, lon, lat), ...]}."""
+    def seq(direction):
+        line = [[-0.04, 51.46], [-0.04, 51.47]]
+        return json.dumps({'lineStrings': [json.dumps([line])], 'stopPointSequences': [{'stopPoint': [
+            {'name': 'Endwell Road', 'lat': 51.4655, 'lon': -0.0383 + (0.0003 if direction == 'inbound' else 0)},
+            {'name': 'Sprules Road', 'lat': 51.4677, 'lon': -0.0399},
+            {'name': 'Brockley Station', 'lat': 51.464, 'lon': -0.037}]}]})
+
+    def f(url, binary=False):
+        if log is not None:
+            log.append(url)
+        if 'api.tfl.gov.uk' in url:
+            return seq(url.rsplit('/', 1)[1])
+        if 'nominatim' in url:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)['q'][0].replace(', London', '')
+            return json.dumps([{'category': 'highway', 'name': n,
+                                'geojson': {'type': 'LineString', 'coordinates': [[lo, la], [lo + 0.002, la]]}}
+                               for n, lo, la in roads.get(q, [])])
+        if 'tile.openstreetmap' in url:
+            from PIL import Image
+            out = io.BytesIO()
+            Image.new('RGB', (256, 256), '#f2efe9').save(out, 'PNG')
+            return out.getvalue()
+    return f
+
+
+class TestDiversionMap(unittest.TestCase):
+    def test_what_the_notice_names(self):
+        self.assertEqual(bm.named(SPRULES), {'missed': ['Endwell Road', 'Sprules Road'],
+                                             'via': ['Shardeloes Road', 'Vesta Road']})
+        self.assertEqual(bm.named(LEWISHAM), {'missed': [], 'via': ['Lee High Road', 'Eltham Road',
+                                                                    'Sidcup Road', 'Westhorne Avenue']})
+        self.assertEqual(bm.named(LOCAL), {'missed': [], 'via': []})
+
+    def test_stops_and_roads_found(self):
+        roads = {'Shardeloes Road': [('Shardeloes Road', -0.036, 51.465), ('Shardeloes Road', -0.5, 51.6),  # far: dropped
+                                     ('Shardeloes Lane', -0.036, 51.466)],                                   # other name
+                 'Vesta Road': [('Vesta Road', -0.042, 51.468)]}
+        shapes = bm.gather(['484'], SPRULES, map_fetcher(roads), pause=0)
+        self.assertEqual(len(shapes['missed']), 2)          # one mark for each road side's pair
+        self.assertEqual({k: len(v) for k, v in shapes['via'].items()}, {'Shardeloes Road': 1, 'Vesta Road': 1})
+
+    def test_a_road_counts_near_the_one_before_it(self):
+        # Westhorne Avenue is 5 km from the 484, but runs on from Eltham Road
+        roads = {'Eltham Road': [('Eltham Road', -0.02, 51.46), ('Eltham Road', 0.0, 51.46)],
+                 'Westhorne Avenue': [('Westhorne Avenue', 0.035, 51.455)]}
+        shapes = bm.gather(['484'], 'ROUTE 484 is diverted via Eltham Road and Westhorne Avenue.',
+                           map_fetcher(roads), pause=0)
+        self.assertEqual(list(shapes['via']), ['Eltham Road', 'Westhorne Avenue'])
+
+    def test_nothing_named_or_found_draws_nothing(self):
+        log = []
+        self.assertIsNone(bm.render({'routes': ['171'], 'reason': LOCAL}, map_fetcher({}, log), pause=0))
+        self.assertEqual(log, [])                           # not even asked
+        self.assertIsNone(bm.render({'routes': ['484'], 'reason': 'Diverted via Nowhere Road.'},
+                                    map_fetcher({}), pause=0))
+
+    def test_draws_a_card_sized_jpeg(self):
+        from PIL import Image
+        roads = {'Shardeloes Road': [('Shardeloes Road', -0.036, 51.465)]}
+        data = bm.render({'routes': ['484'], 'reason': SPRULES}, map_fetcher(roads), pause=0)
+        self.assertTrue(data.startswith(b'\xff\xd8'))
+        self.assertEqual(Image.open(io.BytesIO(data)).size, (1200, 628))
+
+    def test_a_missing_tile_means_no_map(self):
+        roads = {'Shardeloes Road': [('Shardeloes Road', -0.036, 51.465)]}
+        f = map_fetcher(roads)
+        self.assertIsNone(bm.render({'routes': ['484'], 'reason': SPRULES},
+                                    lambda url, binary=False: None if 'tile' in url else f(url, binary), pause=0))

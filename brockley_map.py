@@ -1,0 +1,278 @@
+"""
+The diversion map for a Brockley Beat bus post: the link card's picture,
+his pick 1 December 2026 ("Build A") from these options:
+
+  A  the usual route, the stops the notice says are missed crossed out, and
+     the roads it says buses go via in a second color (this);
+  B  route and missed stops only (says where buses don't go, not where they do);
+  C  a routed diversion line through the named roads (could draw a path the
+     buses don't take, and the public routing server is not for bots);
+  D  a screenshot of TfL's own map (it draws only the usual route: checked);
+  E  road shapes from Overpass (the public server refuses automated use:
+     "intended for browser-based and human-operated tools", 1 December 2026).
+
+TfL publishes a diversion only as words. Its disruption feed carries no
+affected routes or stops for one (the 484's at Sprules Road, checked
+1 December 2026), so the map is drawn from what the words name:
+  - the usual route and its stops: TfL's Route/Sequence, both directions;
+  - "missing the stops 'Endwell Road' and 'Sprules Road'": stops of those names;
+  - "diverted via Shardeloes Road and Vesta Road": OpenStreetMap's roads of
+    those names near the route, from Nominatim. A long road is many pieces
+    and Nominatim gives one unless asked (dedupe=0).
+A notice naming neither stops nor roads, or none of them found, gets no map,
+and the post goes without a picture, as it did before.
+
+Tiles and Nominatim are OpenStreetMap's: light use (a few posts a week) under
+their usage policies, which want an honest User-Agent (a browser's is
+refused), Nominatim at most one request a second, and the credit on the image.
+"""
+
+import io
+import json
+import math
+import re
+import subprocess
+import time
+import urllib.parse
+
+WIDTH, HEIGHT = 1200, 628          # the link card's picture, as brockley_card draws
+SCALE = 2                          # tiles one zoom deeper than the frame, so labels read at card size
+UA = 'BrockleyBeat/1.0 (Bluesky bot @brockleybeat.bsky.social)'
+TILE = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+NOMINATIM = 'https://nominatim.openstreetmap.org/search'
+ROUTE_SEQ = 'https://api.tfl.gov.uk/Line/{route}/Route/Sequence/{direction}'
+ROAD_KM = 3.0                      # a named road counts within this of the route
+BUS_RED, VIA_BLUE = '#dc241f', '#1c5fd4'
+FONT = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'
+FONT_REG = '/System/Library/Fonts/Supplemental/Arial.ttf'
+
+
+def get(url, binary=False):
+    """curl with the honest User-Agent; bytes or text, or None."""
+    try:
+        r = subprocess.run(['curl', '-sL', '-f', '--max-time', '30', '-A', UA, url],
+                           capture_output=True, timeout=40)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode or not r.stdout:
+        return None
+    return r.stdout if binary else r.stdout.decode('utf-8', 'replace')
+
+
+# -- What the notice names ------------------------------------------------------
+
+QUOTED_RE = re.compile(r"['‘’\"“”]([^'‘’\"“”]{2,60})['‘’\"“”]")
+MISSING_RE = re.compile(r"\bmissing (?:the )?(?:bus )?stops?\b([^.]*(?:\.(?=\w)[^.]*)*)", re.I)
+VIA_RE = re.compile(r"\bvia\s+(.+?)(?=,?\s+(?:missing|then|before|returning|rejoining|and then|in both)\b|\.(?:\s|$)|$)",
+                    re.I | re.S)
+ROAD_NUMBER_RE = re.compile(r'^\(?[AB]\d{1,4}\)?\s+')
+
+
+def named(reason):
+    """{'missed': [stop names], 'via': [road names]} from a TfL bus notice."""
+    missed = []
+    for m in MISSING_RE.finditer(reason):
+        missed += [q.strip() for q in QUOTED_RE.findall(m[1])]
+    via = []
+    for m in VIA_RE.finditer(reason):
+        for part in re.split(r',\s*|\s+and\s+|\s*&\s*', m[1]):
+            part = ROAD_NUMBER_RE.sub('', part.strip(' .'))
+            if part and part[0].isupper() and part not in via and len(part) < 50:
+                via.append(part)
+    return {'missed': list(dict.fromkeys(missed)), 'via': via}
+
+
+# -- Geometry -----------------------------------------------------------------------
+
+def km(a, b):
+    """Distance in km between (lon, lat) points, flat-earth: fine at a few km."""
+    dx = (a[0] - b[0]) * 111.32 * math.cos(math.radians((a[1] + b[1]) / 2))
+    dy = (a[1] - b[1]) * 110.57
+    return math.hypot(dx, dy)
+
+
+def route_shape(routes, fetcher=get):
+    """([lines of (lon, lat)], [(stop name, lon, lat)]) for the routes, both ways."""
+    lines, stops = [], []
+    for route in routes:
+        for direction in ('outbound', 'inbound'):
+            try:
+                d = json.loads(fetcher(ROUTE_SEQ.format(route=route.lower(), direction=direction)) or '')
+            except ValueError:
+                continue
+            for s in d.get('lineStrings') or []:
+                try:
+                    for line in json.loads(s):
+                        lines.append([tuple(p) for p in line])
+                except (ValueError, TypeError):
+                    pass
+            for seq in d.get('stopPointSequences') or []:
+                for st in seq.get('stopPoint') or []:
+                    if st.get('lat') and st.get('lon'):
+                        stops.append((st.get('name', ''), st['lon'], st['lat']))
+    return lines, stops
+
+
+def road_shapes(road, near, fetcher=get, pause=1.1):
+    """Pieces of the road named, each a list of (lon, lat), within ROAD_KM of
+    any point in `near` (the route and the roads found before it). One
+    Nominatim request."""
+    lons, lats = [p[0] for p in near], [p[1] for p in near]
+    pad = 0.05
+    q = urllib.parse.urlencode({'q': f'{road}, London', 'format': 'jsonv2', 'polygon_geojson': 1,
+                                'dedupe': 0, 'limit': 50, 'bounded': 1,
+                                'viewbox': f'{min(lons) - pad},{max(lats) + pad},{max(lons) + pad},{min(lats) - pad}'})
+    time.sleep(pause)                                    # Nominatim: at most one a second
+    try:
+        found = json.loads(fetcher(f'{NOMINATIM}?{q}') or '')
+    except ValueError:
+        return []
+    want = road.lower()
+    pieces = []
+    sample = near[::max(1, len(near) // 400)]
+    for e in found if isinstance(found, list) else []:
+        g = e.get('geojson') or {}
+        if e.get('category') != 'highway' or (e.get('name') or '').lower() != want:
+            continue
+        if g.get('type') == 'LineString':
+            parts = [g['coordinates']]
+        elif g.get('type') == 'MultiLineString':
+            parts = g['coordinates']
+        else:
+            continue
+        for part in parts:
+            part = [tuple(p) for p in part]
+            if part and min(km(part[len(part) // 2], s) for s in sample) <= ROAD_KM:
+                pieces.append(part)
+    return pieces
+
+
+def gather(routes, reason, fetcher=get, pause=1.1):
+    """Everything the map draws, or None when the notice names nothing found."""
+    names = named(reason)
+    if not names['missed'] and not names['via']:
+        return None
+    lines, stops = route_shape(routes, fetcher)
+    if not lines:
+        return None
+    near = [p for line in lines for p in line]
+    want = {n.lower() for n in names['missed']}
+    missed = []
+    for n, lo, la in stops:                              # one mark for the stops either side of a road
+        if n.lower() in want and all(km((lo, la), m) > 0.06 for m in missed):
+            missed.append((lo, la))
+    via = {}
+    for road in names['via']:              # in the notice's order, each near the route or a road before it
+        pieces = road_shapes(road, near, fetcher, pause)
+        if pieces:
+            via[road] = pieces
+            near = near + [p for piece in pieces for p in piece]
+    if not missed and not via:
+        return None
+    return {'lines': lines, 'missed': missed, 'via': via}
+
+
+# -- Drawing -------------------------------------------------------------------------
+
+def tile_xy(lon, lat, z):
+    """Global pixel position at zoom z (256-pixel Web Mercator tiles)."""
+    n = 256 * 2 ** z
+    x = (lon + 180) / 360 * n
+    y = (1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n
+    return x, y
+
+
+def frame(points, pad=70):
+    """The deepest zoom (12 to 17) at which the points fit the frame, and its centre."""
+    fw, fh = WIDTH / SCALE, HEIGHT / SCALE
+    for z in range(17, 11, -1):
+        xs, ys = zip(*(tile_xy(lo, la, z) for lo, la in points))
+        if max(xs) - min(xs) <= fw - 2 * pad / SCALE and max(ys) - min(ys) <= fh - 2 * pad / SCALE - 40:
+            break
+    lo = (min(p[0] for p in points) + max(p[0] for p in points)) / 2
+    la = (min(p[1] for p in points) + max(p[1] for p in points)) / 2
+    return z, (lo, la)
+
+
+def draw(shapes, tiles=get):
+    """JPEG bytes of the map, or None if a tile could not be had."""
+    from PIL import Image, ImageDraw, ImageFont
+    focus = list(shapes['missed']) + [p for pieces in shapes['via'].values() for piece in pieces for p in piece]
+    z, (clo, cla) = frame(focus)
+    z2 = z + 1                                            # tiles one zoom deeper, canvas at SCALE
+    cx, cy = tile_xy(clo, cla, z2)
+    left, top = cx - WIDTH / 2, cy - HEIGHT / 2 + 20       # a little room for the key at the top
+    canvas = Image.new('RGB', (WIDTH, HEIGHT), '#eeeeee')
+    for tx in range(int(left // 256), int((left + WIDTH) // 256) + 1):
+        for ty in range(int(top // 256), int((top + HEIGHT) // 256) + 1):
+            data = tiles(TILE.format(z=z2, x=tx, y=ty), binary=True)
+            if not data or not data.startswith(b'\x89PNG'):
+                return None
+            canvas.paste(Image.open(io.BytesIO(data)).convert('RGB'), (int(tx * 256 - left), int(ty * 256 - top)))
+    canvas = Image.blend(canvas, Image.new('RGB', canvas.size, 'white'), 0.25)   # quieter streets under the lines
+    d = ImageDraw.Draw(canvas)
+
+    def px(p):
+        x, y = tile_xy(p[0], p[1], z2)
+        return x - left, y - top
+
+    # Every white edge first, then the colors over them: stroked one by one,
+    # the overlapping pieces of a dual carriageway came out ragged.
+    strokes = [(line, BUS_RED, 9) for line in shapes['lines']]
+    strokes += [(piece, VIA_BLUE, 11) for pieces in shapes['via'].values() for piece in pieces]
+    for points, _, width in strokes:
+        d.line([px(p) for p in points], fill='white', width=width + 6, joint='curve')
+    for points, color, width in strokes:
+        d.line([px(p) for p in points], fill=color, width=width, joint='curve')
+    for p in shapes['missed']:
+        x, y = px(p)
+        r = 17
+        d.ellipse((x - r, y - r, x + r, y + r), fill='white', outline=BUS_RED, width=5)
+        k = 8
+        d.line((x - k, y - k, x + k, y + k), fill='#222', width=5)
+        d.line((x - k, y + k, x + k, y - k), fill='#222', width=5)
+
+    bold, reg = ImageFont.truetype(FONT, 26), ImageFont.truetype(FONT_REG, 18)
+    key = [('line', BUS_RED, 'Usual route')]
+    if shapes['via']:
+        key.append(('line', VIA_BLUE, 'Diverted via'))
+    if shapes['missed']:
+        key.append(('stop', BUS_RED, 'Stop not served'))
+    x = 24
+    widths = [64 + d.textlength(t, font=bold) + 28 for _, _, t in key]
+    d.rounded_rectangle((12, 12, 12 + sum(widths) + 12, 64), radius=10, fill='white', outline='#cccccc', width=2)
+    for (kind, color, text), w in zip(key, widths):
+        if kind == 'line':
+            d.line((x, 38, x + 48, 38), fill=color, width=10)
+        else:
+            d.ellipse((x + 10, 24, x + 38, 52), fill='white', outline=color, width=4)
+            d.line((x + 18, 32, x + 30, 44), fill='#222', width=4)
+            d.line((x + 18, 44, x + 30, 32), fill='#222', width=4)
+        d.text((x + 60, 38), text, font=bold, fill='#222', anchor='lm')
+        x += w
+    credit = '© OpenStreetMap contributors'
+    tw = d.textlength(credit, font=reg)
+    d.rectangle((WIDTH - tw - 20, HEIGHT - 30, WIDTH, HEIGHT), fill='white')
+    d.text((WIDTH - tw - 10, HEIGHT - 15), credit, font=reg, fill='#333', anchor='lm')
+    out = io.BytesIO()
+    canvas.save(out, 'JPEG', quality=85, optimize=True)
+    return out.getvalue()
+
+
+def render(spec, fetcher=get, pause=1.1):
+    """JPEG bytes of the diversion map for {'routes': [...], 'reason': text}, or
+    None: no map is never an error, the post goes without one."""
+    try:
+        shapes = gather(spec['routes'], spec['reason'], fetcher, pause)
+        return draw(shapes, fetcher) if shapes else None
+    except Exception as exc:                              # a post without its map still goes
+        print(f'  diversion map failed: {exc}')
+        return None
+
+
+if __name__ == '__main__':
+    import sys
+    data = render({'routes': sys.argv[1].split(','), 'reason': sys.argv[2]})
+    if data:
+        open(sys.argv[3], 'wb').write(data)
+    print(len(data) if data else 'no map')
