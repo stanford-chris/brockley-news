@@ -68,18 +68,32 @@ VIA_RE = re.compile(r"\bvia\s+(.+?)(?=,?\s+(?:missing|then|before|returning|rejo
 ROAD_NUMBER_RE = re.compile(r'^\(?[AB]\d{1,4}\)?\s+')
 
 
+# "Bus stops between Lewisham Centre and Morley Road will be missed in both
+# directions" (Lewisham High Street, 1 December 2026): a range, marked stop by
+# stop along the route's own order, his call the same day. Only in a sentence
+# that says the stops are missed, closed or not served.
+RANGE_RE = re.compile(r"\bstops?\s+between\s+(?:the\s+)?([A-Z][^,.;]*?)\s+and\s+(?:the\s+)?([A-Z][^,.;]*?)"
+                      r"(?=\s+(?:will|are|is|in|on|towards|due)\b|[.,;]|$)")
+UNSERVED_RE = re.compile(r'\b(?:missed|missing|not (?:be )?served|closed|suspended)\b', re.I)
+
+
 def named(reason):
-    """{'missed': [stop names], 'via': [road names]} from a TfL bus notice."""
+    """{'missed': [stop names], 'ranges': [(first, last)], 'via': [road names]}
+    from a TfL bus notice."""
     missed = []
     for m in MISSING_RE.finditer(reason):
         missed += [q.strip() for q in QUOTED_RE.findall(m[1])]
+    ranges = []
+    for sentence in re.split(r'(?<=\.)\s+', reason):
+        if UNSERVED_RE.search(sentence):
+            ranges += [(a.strip(), b.strip()) for a, b in RANGE_RE.findall(sentence)]
     via = []
     for m in VIA_RE.finditer(reason):
         for part in re.split(r',\s*|\s+and\s+|\s*&\s*', m[1]):
             part = ROAD_NUMBER_RE.sub('', part.strip(' .'))
             if part and part[0].isupper() and part not in via and len(part) < 50:
                 via.append(part)
-    return {'missed': list(dict.fromkeys(missed)), 'via': via}
+    return {'missed': list(dict.fromkeys(missed)), 'ranges': list(dict.fromkeys(ranges)), 'via': via}
 
 
 # -- Geometry -----------------------------------------------------------------------
@@ -92,7 +106,8 @@ def km(a, b):
 
 
 def route_shape(routes, fetcher=get):
-    """([lines of (lon, lat)], [(stop name, lon, lat)]) for the routes, both ways."""
+    """([lines of (lon, lat)], [[(stop name, lon, lat)] in route order]) for
+    the routes, both ways: one list per TfL stop sequence."""
     lines, stops = [], []
     for route in routes:
         for direction in ('outbound', 'inbound'):
@@ -107,9 +122,8 @@ def route_shape(routes, fetcher=get):
                 except (ValueError, TypeError):
                     pass
             for seq in d.get('stopPointSequences') or []:
-                for st in seq.get('stopPoint') or []:
-                    if st.get('lat') and st.get('lon'):
-                        stops.append((st.get('name', ''), st['lon'], st['lat']))
+                stops.append([(st.get('name', ''), st['lon'], st['lat'])
+                              for st in seq.get('stopPoint') or [] if st.get('lat') and st.get('lon')])
     return lines, stops
 
 
@@ -155,16 +169,22 @@ def road_shapes(road, near, fetcher=get, pause=1.1):
 def gather(routes, reason, fetcher=get, pause=1.1):
     """Everything the map draws, or None when the notice names nothing found."""
     names = named(reason)
-    if not names['missed'] and not names['via']:
+    if not names['missed'] and not names['ranges'] and not names['via']:
         return None
     lines, stops = route_shape(routes, fetcher)
     if not lines:
         return None
     near = [p for line in lines for p in line]
     want = {n.lower() for n in names['missed']}
+    unserved = [st for seq in stops for st in seq if st[0].lower() in want]
+    for first, last in names['ranges']:                  # every stop from first to last, either way round
+        for seq in stops:
+            at = [i for i, st in enumerate(seq) if st[0].lower() in (first.lower(), last.lower())]
+            if len({seq[i][0].lower() for i in at}) == 2:
+                unserved += seq[min(at):max(at) + 1]
     missed = []
-    for n, lo, la in stops:                              # one mark for the stops either side of a road
-        if n.lower() in want and all(km((lo, la), m) > 0.06 for m in missed):
+    for n, lo, la in unserved:                           # one mark for the stops either side of a road
+        if all(km((lo, la), m) > 0.06 for m in missed):
             missed.append((lo, la))
     via = {}
     for road in names['via']:              # in the notice's order, each near the route or a road before it

@@ -2810,11 +2810,11 @@ def map_fetcher(roads, log=None):
 
 class TestDiversionMap(unittest.TestCase):
     def test_what_the_notice_names(self):
-        self.assertEqual(bm.named(SPRULES), {'missed': ['Endwell Road', 'Sprules Road'],
+        self.assertEqual(bm.named(SPRULES), {'missed': ['Endwell Road', 'Sprules Road'], 'ranges': [],
                                              'via': ['Shardeloes Road', 'Vesta Road']})
-        self.assertEqual(bm.named(LEWISHAM), {'missed': [], 'via': ['Lee High Road', 'Eltham Road',
-                                                                    'Sidcup Road', 'Westhorne Avenue']})
-        self.assertEqual(bm.named(LOCAL), {'missed': [], 'via': []})
+        self.assertEqual(bm.named(LEWISHAM), {'missed': [], 'ranges': [], 'via': ['Lee High Road', 'Eltham Road',
+                                                                                  'Sidcup Road', 'Westhorne Avenue']})
+        self.assertEqual(bm.named(LOCAL), {'missed': [], 'ranges': [], 'via': []})
 
     def test_stops_and_roads_found(self):
         roads = {'Shardeloes Road': [('Shardeloes Road', -0.036, 51.465), ('Shardeloes Road', -0.5, 51.6),  # far: dropped
@@ -2823,6 +2823,16 @@ class TestDiversionMap(unittest.TestCase):
         shapes = bm.gather(['484'], SPRULES, map_fetcher(roads), pause=0)
         self.assertEqual(len(shapes['missed']), 2)          # one mark for each road side's pair
         self.assertEqual({k: len(v) for k, v in shapes['via'].items()}, {'Shardeloes Road': 1, 'Vesta Road': 1})
+
+    def test_a_range_of_missed_stops(self):
+        reason = ('Diverted via Shardeloes Road in both directions. Bus stops between Endwell Road and '
+                  'Brockley Station will be missed in both directions.')
+        self.assertEqual(bm.named(reason)['ranges'], [('Endwell Road', 'Brockley Station')])
+        self.assertEqual(bm.named('Stops between Endwell Road and Brockley Station are open.')['ranges'], [])
+        shapes = bm.gather(['484'], reason, map_fetcher({'Shardeloes Road': [('Shardeloes Road', -0.036, 51.465)]}),
+                           pause=0)
+        # Endwell Road (both sides, one mark), Sprules Road between them, Brockley Station
+        self.assertEqual(len(shapes['missed']), 3)
 
     def test_a_road_counts_near_the_one_before_it(self):
         # Westhorne Avenue is 5 km from the 484, but runs on from Eltham Road
