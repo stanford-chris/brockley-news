@@ -2527,7 +2527,9 @@ class TestBuses(unittest.TestCase):
                                           ('172', 6, LOCAL), ('171', 6, LOCAL), ('N171', 6, LOCAL),
                                           ('122', 10, '')))
         self.assertEqual(len(q), 1)
-        self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171\n\nBROCKLEY ROAD: Routes 171'))
+        self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171: Brockley Road\n\nRoutes 171'))
+        self.assertNotIn('Powered by', q[0]['text'])
+        self.assertEqual(q[0]['url'], 'https://tfl.gov.uk/bus/status/?input=171&lineIds=171')
         self.assertIn('Powered by TfL Open Data', bp.card_fields(q[0])[1])
         self.assertEqual(bp.card_fields(q[0])[0], 'Bus status')
         bp.mark_posted(state, q[0], NOW)
@@ -2544,6 +2546,26 @@ class TestBuses(unittest.TestCase):
         state = {'buses': ['x']}
         self.assertEqual(self.run_b(state, 'not json'), [])
         self.assertEqual(state['buses'], ['x'])
+
+    def test_the_484_diversion_tidied(self):
+        # the notice as posted 30 November 2026, shouting and 24-hour
+        reason = ('LEWISHAM HIGH STREET, SE13 - Nightly, between 21:00 - 05:00 from 30 November 2026 until '
+                  '05 December 2026, ROUTES 484 P4 will be on diversion via Lee High Road. '
+                  'Please allow extra time for your journey.')
+        q = self.run_b({'buses': []}, bus_status(('484', 6, reason.replace('Lee High', 'Brockley'))))
+        self.assertEqual(q[0]['text'], '🚌 Bus 484: Lewisham High Street\n\nNightly, between 9 p.m. and 5 a.m. '
+                                       'from 30 November until 5 December, Routes 484 and P4 will be on '
+                                       'diversion via Brockley Road.')
+        self.assertEqual(q[0]['url'], 'https://tfl.gov.uk/bus/status/?input=484&lineIds=484')
+
+    def test_tidy_leaves_other_years_and_plain_text(self):
+        self.assertEqual(bp.tfl_tidy('until 3 January 2027, 9 p.m. - 5 a.m.', year=2026),
+                         'until 3 January 2027, 9 p.m. to 5 a.m.')
+        self.assertEqual(bp.tfl_tidy('ROUTE 484 is on diversion', year=2026), 'Route 484 is on diversion')
+        self.assertEqual(bp.bus_place('Route 484 diverted away from Endwell Road.'),
+                         ('', 'Route 484 diverted away from Endwell Road.'))
+        self.assertEqual(bp.bus_place("SPRULES ROAD, SE4: ROUTE 484 is on diversion")[0], 'Sprules Road')
+        self.assertEqual(bp.bus_link('N171'), 'https://tfl.gov.uk/bus/status/?input=N171&lineIds=n171')
 
     def test_urgent_and_review_id(self):
         it = self.run_b({'buses': []}, bus_status(('171', 6, LOCAL)))[0]

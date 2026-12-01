@@ -2006,7 +2006,7 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
     """head and body, the body cut to fit. The TfL credit rides in the link
     card, which every TfL post has, not the text: his call, 1 December 2026
     (TfL's terms ask for the statement, not where it goes)."""
-    body = clock_times(body)
+    body = tfl_tidy(clock_times(body))
     room = limit - len(head) - 2
     if len(body) > room:
         cut = body[:room - 1]
@@ -2014,6 +2014,44 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
             cut = cut[:cut.rindex(' ')]
         body = cut.rstrip(' ,;:-–') + '…'
     return f'{head}\n\n{body}'
+
+
+# TfL's notices, tidied for a post, his call 1 December 2026 after the 484
+# diversion went out as "LEWISHAM HIGH STREET, SE13 - Nightly, between 21:00 -
+# 05:00 from 30 November 2026 until 05 December 2026, ROUTES 484 P4 will be...".
+# The place in capitals moves to the heading (bus_place); here "ROUTES 484 P4"
+# becomes "Routes 484 and P4", a time range "9 p.m. to 5 a.m." ("between 9 p.m.
+# and 5 a.m." after "between"), "05 December"
+# "5 December", this year's dates lose the year, and TfL's "Please allow extra
+# time for your journey" goes.
+_MONTH = r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
+_ROUTE = r'[A-Z]{0,2}\d{1,3}[A-Z]?'
+TFL_BOILERPLATE_RE = re.compile(r'\s*Please allow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
+
+
+def tfl_tidy(text, year=None):
+    year = year or datetime.now(LONDON).year
+
+    def routes(m):
+        rs = re.split(r'[\s,]+(?:and\s+)?', m[2].strip())
+        word = 'Routes' if len(rs) > 1 else 'Route'
+        return f"{word} {', '.join(rs[:-1]) + ' and ' + rs[-1] if len(rs) > 1 else rs[0]}"
+    text = re.sub(rf'\b(ROUTES?)\s+((?:{_ROUTE}[\s,]+(?:and\s+)?)*{_ROUTE})\b', routes, text)
+    text = re.sub(r'(\bbetween\s+)?(\d(?::\d\d)? [ap]\.m\.)\s*[-–]\s*(\d)',
+                  lambda m: f"{m[1] or ''}{m[2]} {'and' if m[1] else 'to'} {m[3]}", text, flags=re.I)
+    text = re.sub(rf'\b0(\d) ({_MONTH})', r'\1 \2', text)
+    text = re.sub(rf'\b(\d{{1,2}} {_MONTH}) {year}\b', r'\1', text)
+    text = TFL_BOILERPLATE_RE.sub('', text)
+    return text.strip()
+
+
+def bus_place(reason):
+    """('Lewisham High Street', rest) from 'LEWISHAM HIGH STREET, SE13 - rest'
+    or 'SPRULES ROAD, SE4: rest'; ('', reason) when it doesn't lead that way."""
+    m = re.match(r"([A-Z][A-Z0-9 '&./()]+?)(?:,\s*SE\d+)?\s*[-:–]\s+(.+)", reason, re.S)
+    if not m or not m[1].isupper():
+        return '', reason
+    return re.sub(r"'S\b", "'s", m[1].strip().title()), m[2]
 
 
 # TfL and National Rail write a 24-hour clock ("after 2215", "21:00 - 05:00",
@@ -2292,6 +2330,15 @@ BUS_ROADS = ('Adelaide Avenue', 'Braxfield Road', 'Dalrymple Road', 'Beecroft Ro
 BUS_RE = re.compile(r'\b(?:' + '|'.join(re.escape(p) for p in PLACES + BUS_ROADS) + r')\b', re.I)
 
 
+def bus_link(route):
+    """TfL's bus status page filtered to one route, which opens on its map and
+    the notice itself; BUS_LINK alone is all of London and shows nothing until
+    you search, his complaint 1 December 2026. One route only: the page takes
+    no list (lineIds=484,171 stayed on 484, tried that day), and routes sharing
+    a post share its notice."""
+    return f'{BUS_LINK}?input={route}&lineIds={route.lower()}'
+
+
 def bus_key(reason):
     import hashlib
     return hashlib.sha1(' '.join(reason.lower().split()).encode()).hexdigest()[:12]
@@ -2324,8 +2371,11 @@ def add_buses(state, queue, now, held, fetcher=fetch):
             continue
         routes = sorted(set(routes), key=lambda r: (r.startswith('N'), len(r), r))
         head = f"🚌 Bus{'es' if len(routes) > 1 else ''} {', '.join(routes)}"
-        queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': BUS_LINK,
-                         'text': tfl_text(head, reason),
+        place, body = bus_place(reason)
+        if place:
+            head += f': {place}'
+        queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': bus_link(routes[0]),
+                         'text': tfl_text(head, body),
                          'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
 
 
