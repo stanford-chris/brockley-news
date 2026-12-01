@@ -1410,7 +1410,10 @@ def property_item(now, sales_for=se4_sales):
         return (f'{emoji_up} Up {change} percent' if change > 0 else
                 f'{emoji_down} Down {-change} percent' if change < 0 else f'{emoji_up} Unchanged')
     if n0:
-        lines.append(f'{trend(median0, "📈", "📉")} on {year0} ({n0} sales)')
+        # The earlier median named, as on the ten-year line: without it "Up
+        # 2 percent on 2025 (84 sales)" read as a change in the count, when 63
+        # sales was 25 percent fewer, his catch 1 December 2026.
+        lines.append(f'{trend(median0, "📈", "📉")} on {year0}’s £{median0:,} ({n0} sales)')
     # Ten years back as well, his pick 29 November 2026 (over twenty: 163
     # percent since 2006 says more about London than Brockley). Left out if
     # that query fails, rather than holding the post.

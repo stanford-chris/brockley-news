@@ -1113,7 +1113,7 @@ class TestScheduled(unittest.TestCase):
         it = bp.property_item(datetime(2026, 12, 1, 10, tzinfo=timezone.utc),
                               lambda s, e: now_sales if s.startswith('2026') else then_sales)
         self.assertEqual(it['text'], 'Home sales in SE4, June to August 2026:\n\n🏠 3 sales, median £500,000\n'
-                                     '📉 Down 13 percent on 2025 (2 sales)\n'
+                                     '📉 Down 13 percent on 2025’s £575,000 (2 sales)\n'
                                      '📆 Down 13 percent on 2016’s £575,000 (2 sales)\n\n'
                                      '🏢 Flats: 2 at £450,000\n🏡 Houses: 1 at £800,000 (1 terraced)\n'
                                      '🏗️ New builds: 1')                # 'other' types are not counted
