@@ -77,7 +77,7 @@ The routes with stops within 600 m of Brockley station (`BUS_ROUTES`), from TfL'
 
 The notice is tidied for the post (the place moves to the heading, "Routes 484 and P4", "between 9 p.m. and 5 a.m.", "5 December", no "Please allow extra time"), and the link goes to TfL's status page for the first route named, which opens on that route's notice and map.
 
-The link card's picture is a diversion map (`brockley_map.py`): the usual route in red, the stops the notice says are missed crossed out, and the roads it says buses go "via" in blue, over OpenStreetMap tiles. TfL publishes a diversion only as words, so the map draws what the words name: the routes and stops from TfL's Route/Sequence, the roads from Nominatim (each within 3 km of the route or of a road named before it). A named road is drawn its whole length, since the notice doesn't say which stretch. A notice naming neither stops nor roads, or none found, posts without a picture.
+The link card's picture is a diversion map (`brockley_map.py`): the usual route in red, the stops the notice says are missed crossed out, and the roads it says buses go "via" in blue, over OpenStreetMap tiles. TfL publishes a diversion only as words, so the map draws what the words name: the routes and stops from TfL's Route/Sequence, the roads from Nominatim (each within 3 km of the route or of a road named before it). The notice lists the roads in the order buses take them, so each road is cut to the stretch between where it meets the road before it (or the usual route) and the road after it (or the route again). A notice naming neither stops nor roads, or none found, posts without a picture.
 
 ### Southern trains
 

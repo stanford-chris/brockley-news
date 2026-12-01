@@ -2851,3 +2851,27 @@ class TestDiversionMap(unittest.TestCase):
         f = map_fetcher(roads)
         self.assertIsNone(bm.render({'routes': ['484'], 'reason': SPRULES},
                                     lambda url, binary=False: None if 'tile' in url else f(url, binary), pause=0))
+
+
+class TestDiversionClip(unittest.TestCase):
+    # A road along y = 51.47 from x = -0.06 to 0.0, in three joined pieces;
+    # the route meets it at x = -0.05, the next road crosses at x = -0.02.
+    ROAD = [[(-0.06, 51.47), (-0.05, 51.47), (-0.04, 51.47)],
+            [(-0.04, 51.47), (-0.03, 51.47), (-0.02, 51.47)],
+            [(-0.02, 51.47), (-0.01, 51.47), (0.0, 51.47)]]
+    NEXT = [[(-0.02, 51.47), (-0.02, 51.48)]]
+    ROUTE = [[(-0.05, 51.46), (-0.05, 51.469)]]
+
+    def test_a_road_is_cut_between_its_neighbours(self):
+        out = bm.clip_roads({'Shardeloes Road': self.ROAD, 'Vesta Road': self.NEXT}, self.ROUTE)
+        self.assertEqual(out['Shardeloes Road'], [[(-0.05, 51.47), (-0.04, 51.47), (-0.03, 51.47), (-0.02, 51.47)]])
+
+    def test_unjoined_sides_keep_only_the_stretch_between(self):
+        apart = [self.ROAD[0], [(-0.04, 51.4701), (-0.03, 51.4701), (-0.02, 51.4701)], self.ROAD[2]]   # a gap
+        self.assertIsNone(bm.walk(apart, (-0.05, 51.47), (-0.02, 51.4701)))
+        kept = bm.between(apart, (-0.05, 51.47), (-0.02, 51.4701))
+        xs = [p[0] for run in kept for p in run]
+        self.assertTrue(min(xs) >= -0.05 and max(xs) <= -0.02)
+
+    def test_names_match_without_apostrophes(self):
+        self.assertEqual(bm.plain("St Mildred's Road"), bm.plain('St Mildreds Road'))

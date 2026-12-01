@@ -113,6 +113,11 @@ def route_shape(routes, fetcher=get):
     return lines, stops
 
 
+def plain(name):
+    """A road's name for matching: TfL writes "St Mildreds Road", OSM "St Mildred's Road"."""
+    return re.sub(r"[.'’]", '', name).lower()
+
+
 def road_shapes(road, near, fetcher=get, pause=1.1):
     """Pieces of the road named, each a list of (lon, lat), within ROAD_KM of
     any point in `near` (the route and the roads found before it). One
@@ -127,12 +132,12 @@ def road_shapes(road, near, fetcher=get, pause=1.1):
         found = json.loads(fetcher(f'{NOMINATIM}?{q}') or '')
     except ValueError:
         return []
-    want = road.lower()
+    want = plain(road)
     pieces = []
     sample = near[::max(1, len(near) // 400)]
     for e in found if isinstance(found, list) else []:
         g = e.get('geojson') or {}
-        if e.get('category') != 'highway' or (e.get('name') or '').lower() != want:
+        if e.get('category') != 'highway' or plain(e.get('name') or '') != want:
             continue
         if g.get('type') == 'LineString':
             parts = [g['coordinates']]
@@ -169,7 +174,101 @@ def gather(routes, reason, fetcher=get, pause=1.1):
             near = near + [p for piece in pieces for p in piece]
     if not missed and not via:
         return None
-    return {'lines': lines, 'missed': missed, 'via': via}
+    return {'lines': lines, 'missed': missed, 'via': clip_roads(via, lines)}
+
+
+# -- The stretch of each road buses use ------------------------------------------------
+# A named road used to be drawn its whole length: Shardeloes Road up to New
+# Cross for a diversion round two streets, and for the Lewisham High Street
+# notice (eleven roads) a tangle out to New Eltham and Catford. His call
+# 1 December 2026 to tidy it. The notice lists the roads in the order buses
+# take them, so each is cut to the stretch between where it meets the road
+# before it (or, for the first, the usual route) and where it meets the road
+# after it (or, for the last, the route again), walked along the road's own
+# pieces. OSM's pieces of one road share their end points, so they join into
+# one network. A road whose stretch can't be walked (a dual carriageway whose
+# two sides don't join, or a gap in what Nominatim returned: Sidcup Road and
+# Westhorne Avenue, 1 December 2026) keeps only the points lying between the
+# two junctions (between), not its whole length.
+
+def nearest_pair(a, b):
+    """(i, j) of the closest point a[i] to b[j]; b thinned for speed."""
+    step = max(1, len(b) // 400)
+    best = None
+    for i, p in enumerate(a):
+        for j in range(0, len(b), step):
+            d = km(p, b[j])
+            if best is None or d < best[0]:
+                best = (d, i, j)
+    return best[1], best[2]
+
+
+def walk(pieces, start, end):
+    """Points along the road's pieces from start to end (both road points),
+    the shortest way, or None when they don't join."""
+    import heapq
+    graph = {}
+    for piece in pieces:
+        for p, q in zip(piece, piece[1:]):
+            d = km(p, q)
+            graph.setdefault(p, []).append((q, d))
+            graph.setdefault(q, []).append((p, d))
+    if start not in graph or end not in graph:
+        return None
+    dist, prev, todo = {start: 0.0}, {}, [(0.0, start)]
+    while todo:
+        d, p = heapq.heappop(todo)
+        if p == end:
+            break
+        if d > dist.get(p, float('inf')):
+            continue
+        for q, w in graph[p]:
+            if d + w < dist.get(q, float('inf')):
+                dist[q], prev[q] = d + w, p
+                heapq.heappush(todo, (d + w, q))
+    if end not in dist:
+        return None
+    path = [end]
+    while path[-1] != start:
+        path.append(prev[path[-1]])
+    return path[::-1]
+
+
+def clip_roads(via, lines):
+    """{road: [stretch]} with each road cut to the part between its neighbours."""
+    route = [p for line in lines for p in line]
+    names = list(via)
+    points = {r: [p for piece in via[r] for p in piece] for r in names}
+    out = {}
+    for k, road in enumerate(names):
+        pts = points[road]
+        before = points[names[k - 1]] if k else route
+        after = points[names[k + 1]] if k + 1 < len(names) else route
+        start = pts[nearest_pair(pts, before)[0]]
+        end = pts[nearest_pair(pts, after)[0]]
+        path = walk(via[road], start, end) if start != end else None
+        out[road] = [path] if path and len(path) > 1 else between(via[road], start, end)
+    return out
+
+
+def between(pieces, start, end, slack=1.25):
+    """The parts of pieces lying between start and end: points whose way
+    round by start and end is at most `slack` times the straight line (an
+    ellipse round the two), kept as runs so a piece isn't joined across a gap."""
+    reach = km(start, end) * slack + 0.05
+    out = []
+    for piece in pieces:
+        run = []
+        for p in piece:
+            if km(p, start) + km(p, end) <= reach:
+                run.append(p)
+            else:
+                if len(run) > 1:
+                    out.append(run)
+                run = []
+        if len(run) > 1:
+            out.append(run)
+    return out or pieces
 
 
 # -- Drawing -------------------------------------------------------------------------
