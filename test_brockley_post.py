@@ -2527,7 +2527,7 @@ class TestBuses(unittest.TestCase):
                                           ('172', 6, LOCAL), ('171', 6, LOCAL), ('N171', 6, LOCAL),
                                           ('122', 10, '')))
         self.assertEqual(len(q), 1)
-        self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171: Brockley Road\n\nRoutes 171'))
+        self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171: Brockley Road are diverted due to'))
         self.assertNotIn('Powered by', q[0]['text'])
         self.assertEqual(q[0]['url'], 'https://tfl.gov.uk/bus/status/?input=171&lineIds=171')
         self.assertIn('Powered by TfL Open Data', bp.card_fields(q[0])[1])
@@ -2557,6 +2557,26 @@ class TestBuses(unittest.TestCase):
                                        'from 30 November until 5 December, Routes 484 and P4 will be on '
                                        'diversion via Brockley Road.')
         self.assertEqual(q[0]['url'], 'https://tfl.gov.uk/bus/status/?input=484&lineIds=484')
+
+    def test_the_484_at_sprules_road_reads_as_one_line(self):
+        # TfL's notice of 9 November 2026, as it stood on 1 December
+        reason = ("SPRULES ROAD, SE4: ROUTE 484 is on diversion towards Camberwell Green until 17:00 on "
+                  "16 December 2026 due to carriageway resurfacing works. Buses are diverted via Shardeloes "
+                  "Road and Vesta Road, missing the stops 'Endwell Road' and 'Sprules Road'. Please allow "
+                  "extra time for your journey.")
+        q = self.run_b({'buses': []}, bus_status(('484', 6, reason)))
+        self.assertEqual(q[0]['text'], '🚌 Bus 484: Sprules Road is on diversion towards Camberwell Green until '
+                                       '5 p.m. on 16 December due to carriageway resurfacing works. Buses are '
+                                       'diverted via Shardeloes Road and Vesta Road, missing the stops Endwell '
+                                       'Road and Sprules Road.')
+
+    def test_the_subject_goes_only_when_the_heading_names_it(self):
+        self.assertEqual(bp.bus_subject('ROUTE 484 is on diversion', ['484']), 'is on diversion')
+        self.assertEqual(bp.bus_subject('Routes 171 and 172 are diverted', ['171', '172', 'N171']), 'are diverted')
+        self.assertIsNone(bp.bus_subject('ROUTES 484 P4 will be on diversion', ['484']))     # would lose the P4
+        self.assertIsNone(bp.bus_subject('Nightly, between 9 p.m. and 5 a.m.', ['484']))
+        self.assertEqual(bp.tfl_tidy("King's College Hospital, missing 'Endwell Road'", year=2026),
+                         "King's College Hospital, missing Endwell Road")
 
     def test_tidy_leaves_other_years_and_plain_text(self):
         self.assertEqual(bp.tfl_tidy('until 3 January 2027, 9 p.m. - 5 a.m.', year=2026),

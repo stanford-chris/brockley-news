@@ -2009,18 +2009,18 @@ ROADS_KM = 1.5
 ROAD_QUIET = ('Minimal', 'No impact')
 
 
-def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
+def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT, sep='\n\n'):
     """head and body, the body cut to fit. The TfL credit rides in the link
     card, which every TfL post has, not the text: his call, 1 December 2026
     (TfL's terms ask for the statement, not where it goes)."""
     body = tfl_tidy(clock_times(body))
-    room = limit - len(head) - 2
+    room = limit - len(head) - len(sep)
     if len(body) > room:
         cut = body[:room - 1]
         if ' ' in cut[-40:]:                                    # end on a whole word
             cut = cut[:cut.rindex(' ')]
         body = cut.rstrip(' ,;:-–') + '…'
-    return f'{head}\n\n{body}'
+    return f'{head}{sep}{body}'
 
 
 # TfL's notices, tidied for a post, his call 1 December 2026 after the 484
@@ -2030,7 +2030,8 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
 # becomes "Routes 484 and P4", a time range "9 p.m. to 5 a.m." ("between 9 p.m.
 # and 5 a.m." after "between"), "05 December"
 # "5 December", this year's dates lose the year, and TfL's "Please allow extra
-# time for your journey" goes.
+# time for your journey" goes, and a stop's name loses TfL's quotes ('Endwell
+# Road'), his call the same day; an apostrophe inside a name (King's) stays.
 _MONTH = r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 _ROUTE = r'[A-Z]{0,2}\d{1,3}[A-Z]?'
 TFL_BOILERPLATE_RE = re.compile(r'\s*Please allow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
@@ -2049,7 +2050,21 @@ def tfl_tidy(text, year=None):
     text = re.sub(rf'\b0(\d) ({_MONTH})', r'\1 \2', text)
     text = re.sub(rf'\b(\d{{1,2}} {_MONTH}) {year}\b', r'\1', text)
     text = TFL_BOILERPLATE_RE.sub('', text)
+    text = re.sub(r"(?<!\w)['‘]([^'‘’]{2,60})['’](?!\w)", r'\1', text)   # 'Endwell Road': no quotes, his call
     return text.strip()
+
+
+def bus_subject(body, routes):
+    """The notice after its opening "ROUTE 484" when that names only routes in
+    the heading, so the two read as one line: "🚌 Bus 484: Sprules Road is on
+    diversion towards...", his wording 1 December 2026. None when it opens
+    any other way ("Nightly, between..."), or names a route the heading
+    doesn't (dropping it would lose the P4)."""
+    m = re.match(rf'ROUTES?\s+((?:{_ROUTE}[\s,]+(?:and\s+)?)*{_ROUTE})\s+(?=[a-z])', body, re.I)
+    if not m:
+        return None
+    named = {r.upper() for r in re.split(r'[\s,]+(?:and\s+)?', m[1].strip()) if r}
+    return body[m.end():] if named <= {r.upper() for r in routes} else None
 
 
 def bus_place(reason):
@@ -2381,8 +2396,10 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         place, body = bus_place(reason)
         if place:
             head += f': {place}'
+        rest = bus_subject(body, routes)
+        text = tfl_text(head, rest, sep=' ') if rest else tfl_text(head, body)
         queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': bus_link(routes[0]),
-                         'text': tfl_text(head, body), 'map': {'routes': routes, 'reason': reason},
+                         'text': text, 'map': {'routes': routes, 'reason': reason},
                          'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
 
 
