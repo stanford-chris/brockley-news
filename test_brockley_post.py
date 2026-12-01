@@ -2528,6 +2528,7 @@ class TestBuses(unittest.TestCase):
                                           ('122', 10, '')))
         self.assertEqual(len(q), 1)
         self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171: Brockley Road are diverted due to'))
+        # Brockley Cross is named, Brockley Road isn't: the place stays
         self.assertNotIn('Powered by', q[0]['text'])
         self.assertEqual(q[0]['url'], 'https://tfl.gov.uk/bus/status/?input=171&lineIds=171')
         self.assertIn('Powered by TfL Open Data', bp.card_fields(q[0])[1])
@@ -2565,7 +2566,7 @@ class TestBuses(unittest.TestCase):
                   "Road and Vesta Road, missing the stops 'Endwell Road' and 'Sprules Road'. Please allow "
                   "extra time for your journey.")
         q = self.run_b({'buses': []}, bus_status(('484', 6, reason)))
-        self.assertEqual(q[0]['text'], '🚌 Bus 484: Sprules Road is on diversion towards Camberwell Green until '
+        self.assertEqual(q[0]['text'], '🚌 Bus 484 is on diversion towards Camberwell Green until '
                                        '5 p.m. on 16 December due to carriageway resurfacing works. Buses are '
                                        'diverted via Shardeloes Road and Vesta Road, missing the stops Endwell '
                                        'Road and Sprules Road.')

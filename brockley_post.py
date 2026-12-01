@@ -2394,7 +2394,11 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         routes = sorted(set(routes), key=lambda r: (r.startswith('N'), len(r), r))
         head = f"🚌 Bus{'es' if len(routes) > 1 else ''} {', '.join(routes)}"
         place, body = bus_place(reason)
-        if place:
+        # The place goes in the heading only when the notice doesn't name it
+        # again, his pick 1 December 2026: "Bus 484: Sprules Road is on
+        # diversion" read as if the road were, and the notice already says
+        # "missing the stops Endwell Road and Sprules Road".
+        if place and place.lower() not in body.lower():
             head += f': {place}'
         rest = bus_subject(body, routes)
         text = tfl_text(head, rest, sep=' ') if rest else tfl_text(head, body)
