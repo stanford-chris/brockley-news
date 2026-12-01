@@ -2571,6 +2571,17 @@ class TestBuses(unittest.TestCase):
                                        'diverted via Shardeloes Road and Vesta Road, missing the stops Endwell '
                                        'Road and Sprules Road.')
 
+    def test_the_place_stays_when_named_only_past_the_cut(self):
+        # TfL's full notice, read for 1 December 2026 overnight
+        reason = ("LEWISHAM HIGH STREET, SE13 - Nightly, between 21:00 - 05:00 from 30 November 2026 until "
+                  "05 December 2026, ROUTES 484 P4 will be on diversion via Lee High Road, Eltham Road, A20 Sidcup "
+                  "Road, Westhorne Avenue, St Mildreds Road, Brownhill Road, Plassy Road, Sangley Road, Rushey "
+                  "Green, Lewisham High Street and Ladywell Road in both directions due to resurfacing works. Bus "
+                  "stops between Lewisham Centre and Morley Road will be missed in both directions. Please check "
+                  "with the driver, plan ahead and allow extra time for your journey.")
+        q = self.run_b({'buses': []}, bus_status(('484', 6, reason)))
+        self.assertTrue(q[0]['text'].startswith('🚌 Bus 484: Lewisham High Street\n\nNightly, between 9 p.m.'))
+
     def test_the_subject_goes_only_when_the_heading_names_it(self):
         self.assertEqual(bp.bus_subject('ROUTE 484 is on diversion', ['484']), 'is on diversion')
         self.assertEqual(bp.bus_subject('Routes 171 and 172 are diverted', ['171', '172', 'N171']), 'are diverted')
@@ -2583,6 +2594,8 @@ class TestBuses(unittest.TestCase):
         self.assertEqual(bp.tfl_tidy('until 3 January 2027, 9 p.m. - 5 a.m.', year=2026),
                          'until 3 January 2027, 9 p.m. to 5 a.m.')
         self.assertEqual(bp.tfl_tidy('ROUTE 484 is on diversion', year=2026), 'Route 484 is on diversion')
+        self.assertEqual(bp.tfl_tidy('Missed both ways. Please check with the driver, plan ahead and allow extra '
+                                     'time for your journey.', year=2026), 'Missed both ways.')
         self.assertEqual(bp.bus_place('Route 484 diverted away from Endwell Road.'),
                          ('', 'Route 484 diverted away from Endwell Road.'))
         self.assertEqual(bp.bus_place("SPRULES ROAD, SE4: ROUTE 484 is on diversion")[0], 'Sprules Road')

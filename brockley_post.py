@@ -2034,7 +2034,7 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT, sep='\n\n'):
 # Road'), his call the same day; an apostrophe inside a name (King's) stays.
 _MONTH = r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 _ROUTE = r'[A-Z]{0,2}\d{1,3}[A-Z]?'
-TFL_BOILERPLATE_RE = re.compile(r'\s*Please allow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
+TFL_BOILERPLATE_RE = re.compile(r'\s*Please [^.]*?\ballow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
 
 
 def tfl_tidy(text, year=None):
@@ -2394,14 +2394,19 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         routes = sorted(set(routes), key=lambda r: (r.startswith('N'), len(r), r))
         head = f"🚌 Bus{'es' if len(routes) > 1 else ''} {', '.join(routes)}"
         place, body = bus_place(reason)
-        # The place goes in the heading only when the notice doesn't name it
+        rest = bus_subject(body, routes)
+
+        def build(head):
+            return tfl_text(head, rest, sep=' ') if rest else tfl_text(head, body)
+        # The place goes in the heading only when the post doesn't name it
         # again, his pick 1 December 2026: "Bus 484: Sprules Road is on
         # diversion" read as if the road were, and the notice already says
-        # "missing the stops Endwell Road and Sprules Road".
-        if place and place.lower() not in body.lower():
-            head += f': {place}'
-        rest = bus_subject(body, routes)
-        text = tfl_text(head, rest, sep=' ') if rest else tfl_text(head, body)
+        # "missing the stops Endwell Road and Sprules Road". Judged on the
+        # text as cut, not the whole notice: Lewisham High Street's notice
+        # names the street again only past the cut, and the post said nowhere.
+        text = build(head)
+        if place and place.lower() not in text.lower():
+            text = build(f'{head}: {place}')
         queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': bus_link(routes[0]),
                          'text': text, 'map': {'routes': routes, 'reason': reason},
                          'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
