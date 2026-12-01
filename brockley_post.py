@@ -2001,8 +2001,10 @@ ROAD_QUIET = ('Minimal', 'No impact')
 
 
 def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT):
-    """head, body and the TfL credit, the body cut so the credit stays in."""
-    tail = f'\n\n{TFL_CREDIT}'
+    """head and body, the body cut to fit. The TfL credit rides in the link
+    card, which every TfL post has, not the text: his call, 1 December 2026
+    (TfL's terms ask for the statement, not where it goes)."""
+    tail = ''
     room = limit - len(head) - len(tail) - 2
     body = body if len(body) <= room else body[:room - 1].rstrip() + '…'
     return f'{head}\n\n{body}{tail}'

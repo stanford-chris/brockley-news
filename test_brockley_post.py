@@ -1839,7 +1839,7 @@ class TestTfL(unittest.TestCase):
         state = {'windrush': []}
         q = self.run_line(state, self.PART)
         self.assertEqual(q[0]['text'], '🚆 Windrush line: Part Closure\n\nSaturday 28 and Sunday 29 November, no service '
-                                       'between Highbury & Islington and New Cross Gate.\n\nPowered by TfL Open Data')
+                                       'between Highbury & Islington and New Cross Gate.')
         bp.mark_posted(state, q[0], NOW)
         reworded = dict(self.PART, reason='WINDRUSH LINE: reworded, same closure.')
         self.assertEqual(self.run_line(state, reworded), [])
@@ -1851,11 +1851,12 @@ class TestTfL(unittest.TestCase):
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual((state['windrush'], self.run_line(state, self.GOOD)), ([], []))
 
-    def test_long_reason_keeps_the_credit(self):
+    def test_long_reason_is_cut_and_credit_is_in_the_card(self):
         long = dict(self.PART, reason='WINDRUSH LINE: ' + 'word ' * 120)
         text = self.run_line({'windrush': []}, long)[0]['text']
         self.assertLessEqual(len(text), bp.POST_LIMIT - bp.TAG_LIMIT)
-        self.assertTrue(text.endswith('…\n\nPowered by TfL Open Data'))
+        self.assertTrue(text.endswith('…'))
+        self.assertNotIn('Powered by', text)
 
     def roads(self, *items):
         import json
@@ -1873,7 +1874,7 @@ class TestTfL(unittest.TestCase):
             self.road('TIMS-4', point='[-0.1276,51.5072]')))            # Westminster: too far
         self.assertEqual([i['for'] for i in q], ['TIMS-3', 'TIMS-1'])
         self.assertEqual(q[1]['text'], '🚧 [A2] New Cross Road\n\nLane restrictions for Thames Water works. '
-                                       'Until 29 November, 4:00 p.m.\n\nPowered by TfL Open Data')
+                                       'Until 29 November, 4:00 p.m.')
 
     def test_road_first_check_and_unreadable(self):
         state = {}
@@ -2432,7 +2433,7 @@ class TestBuses(unittest.TestCase):
                                           ('122', 10, '')))
         self.assertEqual(len(q), 1)
         self.assertTrue(q[0]['text'].startswith('🚌 Buses 171, 172, N171\n\nBROCKLEY ROAD: Routes 171'))
-        self.assertTrue(q[0]['text'].endswith('Powered by TfL Open Data'))
+        self.assertIn('Powered by TfL Open Data', bp.card_fields(q[0])[1])
         self.assertEqual(bp.card_fields(q[0])[0], 'Bus status')
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual(self.run_b(state, bus_status(('171', 6, LOCAL))), [])
