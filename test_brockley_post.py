@@ -35,7 +35,7 @@ def sources_off():
 
 
 SOURCES_OFF = ('judge_borough', 'use_outlet_posts', 'add_scheduled', 'add_reposts', 'add_floods', 'add_met_warnings', 'add_air',
-               'add_planning', 'add_windrush', 'add_roadworks', 'add_police', 'add_weeklies',
+               'add_planning', 'add_windrush', 'add_windrush_ahead', 'add_roadworks', 'add_police', 'add_weeklies',
                'add_southern', 'add_thames', 'add_buses', 'add_rescues')
 
 
@@ -1867,6 +1867,51 @@ class TestTfL(unittest.TestCase):
         self.assertEqual(posts, ['🚆 Windrush line: part closure\n\nMonday 30 November, Tuesday 1, Wednesday 2 and '
                                  'Thursday 3 December, after 10:15 p.m. each evening, no service between Sydenham '
                                  'and West Croydon.'])
+
+    ELSEWHERE = {'statusSeverity': 5, 'statusSeverityDescription': 'Part Closure',
+                 'reason': 'WINDRUSH LINE: Sunday 13 December, from 2200, no service between Surrey Quays and New Cross. '
+                           'Customers should use Windrush Line services to New Cross Gate and then walk.',
+                 'validityPeriods': [{'fromDate': '2026-12-13T22:00:00Z'}]}
+    WHOLE = {'statusSeverity': 4, 'statusSeverityDescription': 'Planned Closure',
+             'reason': 'WINDRUSH LINE: Christmas Day, 25 December, no service throughout the line.',
+             'validityPeriods': [{'fromDate': '2026-12-25T01:30:00Z'}]}
+
+    def test_only_brockleys_stretch(self):
+        self.assertEqual(self.run_line({'windrush': []}, self.ELSEWHERE), [])
+        self.assertEqual(len(self.run_line({'windrush': []}, self.WHOLE)), 1)
+        self.assertEqual(len(self.run_line({'windrush': []}, self.DELAYS)), 1)       # names no station: counts
+        self.assertEqual(len(self.run_line({'windrush': []}, self.PART)), 1)         # ...and New Cross Gate.
+
+    def ahead(self, today, tomorrow):
+        import json
+        def f(url):
+            day = url.split('/Status/')[1][:10]
+            return json.dumps([{'lineStatuses': list(today if day == '2026-11-30' else tomorrow)}])
+        return f
+
+    def run_ahead(self, state, today, tomorrow, at=datetime(2026, 11, 30, 9, 7, tzinfo=timezone.utc)):
+        q = []
+        bp.add_windrush_ahead(state, q, at, set(), fetcher=self.ahead(today, tomorrow))
+        return q
+
+    def test_planned_closure_posted_the_day_before_then_quiet(self):
+        state = {'windrush': []}
+        q = self.run_ahead(state, [], [self.NIGHTLY, self.ELSEWHERE])
+        self.assertEqual(len(q), 1)
+        self.assertTrue(q[0]['text'].startswith('🗓️ Windrush line tomorrow: part closure\n\nMonday 30 November'))
+        bp.mark_posted(state, q[0], NOW)
+        self.assertEqual(state['windrush'], [])
+        self.assertEqual(self.run_ahead(state, [], [self.NIGHTLY]), [])                  # once a day
+        self.assertEqual(self.run_line(state, self.NIGHTLY), [])                         # quiet when it starts
+
+    def test_ahead_waits_for_nine_and_skips_what_is_already_on(self):
+        self.assertEqual(self.run_ahead({}, [], [self.NIGHTLY], at=datetime(2026, 11, 30, 8, 7, tzinfo=timezone.utc)), [])
+        self.assertEqual(self.run_ahead({}, [self.NIGHTLY], [self.NIGHTLY]), [])         # a later night of the same one
+
+    def test_ahead_unreadable_tries_again(self):
+        state = {}
+        bp.add_windrush_ahead(state, [], datetime(2026, 11, 30, 9, 7, tzinfo=timezone.utc), set(), fetcher=lambda u: None)
+        self.assertNotIn('windrush_ahead_for', state)
 
     def test_service_closed_alone_is_not_news(self):
         self.assertEqual(self.run_line({'windrush': []}, self.CLOSED), [])

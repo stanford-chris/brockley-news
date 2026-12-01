@@ -923,7 +923,8 @@ def mark_posted(state, item, now):
     elif item['kind'] == 'air':
         state['air'] = {'band': item['band'], 'low_since': None}
     elif item['kind'] == 'windrush':
-        state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
+        if not item.get('ahead'):
+            state['windrush'] = [] if item['key'] is None else sorted(set(state.get('windrush', [])) | {item['key']})
         state.setdefault('windrush_seen', {}).update(dict.fromkeys(item.get('seen', []), now.date().isoformat()))
     elif item['kind'] == 'roadworks':
         state['roadworks'] = sorted(set(state.get('roadworks', [])) | {item['for']})
@@ -1983,9 +1984,9 @@ def add_planning(state, queue, now, held, item_for=planning_item):
 # Unified API (no key), under TfL's open data licence, which asks for the
 # credit "Powered by TfL Open Data". Brockley, Honor Oak Park and Crofton Park's
 # Overground is the Windrush line. A post goes out for each line disruption
-# when it first appears (keyed by its status and start, so TfL rewording the
-# same closure does not repost), and "good service" once when they have all
-# cleared. Road works: TfL lists only main roads (113 London-wide on 28 November
+# when it first appears, and "good service" once when they have all cleared;
+# since 1 December 2026 it is narrower and planned closures go out the day
+# before (see WINDRUSH_ROUTINE and add_windrush_ahead below). Road works: TfL lists only main roads (113 London-wide on 28 November
 # 2026, one within 1.5 km); a post goes out for a new one within 1.5 km of
 # Brockley station that has closures or is worse than "Minimal". Both skip the
 # first-week review and posting hours, his call 28 November 2026 (TfL's own
@@ -2046,6 +2047,26 @@ WINDRUSH_NO_ALL_CLEAR = ('Planned Closure', 'Part Closure', 'Closed', 'Part Clos
 WINDRUSH_SEEN_DAYS = 7
 
 
+# Brockley's stretch, his call 1 December 2026: a notice counts when it names
+# one of these, or the whole line, or no station at all; one that names only
+# stations elsewhere on the line (Highbury to Dalston, Surrey Quays to New
+# Cross) is skipped, live or in advance.
+WINDRUSH_HERE_RE = re.compile(r'\b(?:New Cross Gate|Brockley|Honor Oak Park|Forest Hill|Sydenham|Crystal Palace|'
+                              r'Penge West|Anerley|Norwood Junction|West Croydon|throughout|whole line|entire line)\b', re.I)
+WINDRUSH_ELSEWHERE_RE = re.compile(r'\b(?:Highbury|Canonbury|Dalston|Haggerston|Hoxton|Shoreditch|Whitechapel|Shadwell|'
+                                   r'Wapping|Rotherhithe|Canada Water|Surrey Quays|New Cross(?! Gate)|Queens Road|'
+                                   r'Peckham|Denmark Hill|Clapham|Wandsworth Road|Battersea)\b', re.I)
+
+
+def windrush_here(st):
+    """Judged on the first sentence naming a 'between', which is where TfL
+    says what is shut: the advice after it often names New Cross Gate for a
+    closure elsewhere ("use Windrush Line services to New Cross Gate")."""
+    reason = windrush_reason(st)
+    what = next((s for s in re.split(r'(?<=\.)\s+', reason) if re.search(r'\bbetween\b', s, re.I)), reason)
+    return bool(WINDRUSH_HERE_RE.search(what)) or not WINDRUSH_ELSEWHERE_RE.search(what)
+
+
 def windrush_reason(st):
     return ' '.join(re.sub(r'^\s*WINDRUSH LINE:\s*', '', st.get('reason') or '', flags=re.I).split())
 
@@ -2066,7 +2087,7 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
         return
     current = {}
     for st in statuses:
-        if st.get('statusSeverityDescription') in WINDRUSH_ROUTINE:
+        if st.get('statusSeverityDescription') in WINDRUSH_ROUTINE or not windrush_here(st):
             continue
         start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
         current[f"{st.get('statusSeverityDescription')}:{start}"] = st
@@ -2106,6 +2127,54 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
         if f'windrush:{key}' not in held:
+            queue.insert(0, item)
+
+
+# Planned closures the day before, his call 1 December 2026: TfL's status API
+# takes a date range (Line/windrush/Status/<from>/to/<to>) and lists planned
+# works weeks ahead. From 9:00 London, once a day, a post goes out for each
+# notice on Brockley's stretch in force tomorrow but not today (so a closure
+# running several nights is announced once, the day before its first). Its
+# wording is then marked seen, so add_windrush stays quiet when it starts.
+WINDRUSH_AHEAD_HOUR = 9
+
+
+def windrush_on(day, fetcher):
+    """{wording key: status} for Brockley-stretch notices in force on a London day, or None."""
+    start = datetime(day.year, day.month, day.day, tzinfo=LONDON).astimezone(timezone.utc)
+    end = start + timedelta(days=1, minutes=-1)
+    try:
+        lines = json.loads(fetcher(f'{WINDRUSH_API}/{start:%Y-%m-%dT%H:%M:%S}/to/{end:%Y-%m-%dT%H:%M:%S}'))
+        statuses = [st for line in lines for st in line['lineStatuses']]
+    except (TypeError, ValueError, KeyError):
+        return None
+    return {windrush_seen_keys('', st)[1]: st for st in statuses
+            if st.get('statusSeverityDescription') not in WINDRUSH_ROUTINE and windrush_here(st)}
+
+
+def add_windrush_ahead(state, queue, now, held, fetcher=fetch):
+    """Queues a post the day before each planned Windrush closure on Brockley's stretch."""
+    london = now.astimezone(LONDON)
+    today = london.date()
+    if london.hour < WINDRUSH_AHEAD_HOUR or state.get('windrush_ahead_for') == today.isoformat():
+        return
+    now_on, tomorrow = windrush_on(today, fetcher), windrush_on(today + timedelta(days=1), fetcher)
+    if now_on is None or tomorrow is None:
+        print('Windrush line planned works unreadable, trying again next run')
+        return
+    state['windrush_ahead_for'] = today.isoformat()
+    seen = state.get('windrush_seen', {})
+    for wk, st in tomorrow.items():
+        if wk in now_on or wk in seen:
+            continue
+        start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
+        item = {'kind': 'windrush', 'for': f"ahead:{st.get('statusSeverityDescription')}:{start}", 'key': None,
+                'ahead': True, 'seen': [wk],
+                'text': tfl_text(f"🗓️ Windrush line tomorrow: {st.get('statusSeverityDescription', 'disruption').lower()}",
+                                 windrush_reason(st) or 'See TfL for details.'),
+                'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
+                'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
+        if f'windrush:{item["for"]}' not in held:
             queue.insert(0, item)
 
 
@@ -3305,6 +3374,7 @@ def main():
         add_weeklies(state, queue, now, held)
         add_planning(state, queue, now, held)
         add_windrush(state, queue, now, held)
+        add_windrush_ahead(state, queue, now, held)
         add_southern(state, queue, now, held)
         add_buses(state, queue, now, held)
         add_rescues(state, queue, now, held)
