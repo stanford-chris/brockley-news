@@ -2067,6 +2067,10 @@ def bus_subject(body, routes):
     return body[m.end():] if named <= {r.upper() for r in routes} else None
 
 
+BUS_VIA_RE = re.compile(r'\s+via\s+.+?(?=\s+in both directions\b|\s+towards\b|\s+due to\b|,?\s+missing\b|\.(?:\s|$)|$)',
+                        re.S)
+
+
 def bus_place(reason):
     """('Lewisham High Street', rest) from 'LEWISHAM HIGH STREET, SE13 - rest'
     or 'SPRULES ROAD, SE4: rest'; ('', reason) when it doesn't lead that way."""
@@ -2396,8 +2400,22 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         place, body = bus_place(reason)
         rest = bus_subject(body, routes)
 
+        # Room for the text is what the tags leave (two line breaks and
+        # "#Brockley #Lewisham"), not TAG_LIMIT's 60, which keeps space for the
+        # A.I. marker a bus post never has: 1 December 2026, when the Lewisham
+        # High Street notice was cut just before "will be missed".
+        limit = POST_LIMIT - len(' '.join('#' + t for t in SCHEDULED_TAGS)) - 2
+
         def build(head):
-            return tfl_text(head, rest, sep=' ') if rest else tfl_text(head, body)
+            # A notice too long to post whole loses its "via ..." road list,
+            # which the map draws, so the rest fits: his call 1 December 2026,
+            # when Lewisham High Street's eleven roads crowded out "in both
+            # directions" and the missed stops.
+            text = tfl_text(head, rest, limit, ' ') if rest else tfl_text(head, body, limit)
+            if text.endswith('…'):
+                text = (tfl_text(head, BUS_VIA_RE.sub('', rest), limit, ' ') if rest
+                        else tfl_text(head, BUS_VIA_RE.sub('', body), limit))
+            return text
         # The place goes in the heading only when the post doesn't name it
         # again, his pick 1 December 2026: "Bus 484: Sprules Road is on
         # diversion" read as if the road were, and the notice already says

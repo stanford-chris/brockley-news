@@ -2580,7 +2580,10 @@ class TestBuses(unittest.TestCase):
                   "stops between Lewisham Centre and Morley Road will be missed in both directions. Please check "
                   "with the driver, plan ahead and allow extra time for your journey.")
         q = self.run_b({'buses': []}, bus_status(('484', 6, reason)))
-        self.assertTrue(q[0]['text'].startswith('🚌 Bus 484: Lewisham High Street\n\nNightly, between 9 p.m.'))
+        self.assertEqual(q[0]['text'], '🚌 Bus 484: Lewisham High Street\n\nNightly, between 9 p.m. and 5 a.m. from '
+                                       '30 November until 5 December, Routes 484 and P4 will be on diversion in '
+                                       'both directions due to resurfacing works. Bus stops between Lewisham '
+                                       'Centre and Morley Road will be missed in both directions.')
 
     def test_the_subject_goes_only_when_the_heading_names_it(self):
         self.assertEqual(bp.bus_subject('ROUTE 484 is on diversion', ['484']), 'is on diversion')
