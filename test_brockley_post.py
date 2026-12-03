@@ -1521,9 +1521,9 @@ class TestFloods(unittest.TestCase):
     def test_new_warning_and_text(self):
         q = self.run_floods({'floods': {}}, self.warning(), self.warning(area='064FWF43Catford'))
         self.assertEqual(len(q), 1)                                   # Catford is not watched
-        self.assertEqual(q[0]['text'], '🟡 Flood alert: Ravensbourne at Lewisham, Including Ladywell, '
-                                       'London Borough of Lewisham\n\nFlooding is possible. Be prepared.'
-                                       '\n\nEnvironment Agency, 30 November, 3:15 p.m.')
+        self.assertEqual(q[0]['text'], '🟡 Flood alert: Ravensbourne at Lewisham and Ladywell'
+                                       '\n\nFlooding is possible. Be prepared.'
+                                       '\n\n30 November, 3:15 p.m.')
         self.assertEqual((q[0]['tags'], q[0]['url']), (['Ladywell', 'Lewisham'],
                          'https://check-for-flooding.service.gov.uk/target-area/064FWF43Lewisham'))
 
@@ -1553,8 +1553,7 @@ class TestFloods(unittest.TestCase):
 
     def test_card_and_review_id(self):
         it = bp.flood_item(self.warning())
-        self.assertEqual(bp.card_fields(it)[0], 'Ravensbourne at Lewisham, Including Ladywell, London Borough '
-                                                'of Lewisham: flood information')
+        self.assertEqual(bp.card_fields(it)[0], 'Ravensbourne at Lewisham and Ladywell: flood information')
         self.assertIsNone(bp.card_image(it, ''))
         self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00Z')
 

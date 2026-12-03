@@ -1710,12 +1710,15 @@ def use_outlet_posts(state, queue, now, fetcher=fetch, asker=ask_breaking):
 # nothing.
 FLOODS_API = 'https://environment.data.gov.uk/flood-monitoring/id/floods'
 FLOOD_PAGE = 'https://check-for-flooding.service.gov.uk/target-area/'
-FLOOD_AREAS = {                  # floodAreaID: tags
-    '064FWF43Lewisham': ['Ladywell', 'Lewisham'],   # Ravensbourne at Lewisham, including Ladywell
-    '064WAF43Ravnsbrn': ['Lewisham'],               # Ravensbourne alert area, Lewisham, Bromley, Greenwich, Croydon
-    '064FWF43Deptford': ['Lewisham'],               # Ravensbourne at Deptford
-    '063FWT23BermB': ['Lewisham'],                  # Tidal Thames at Deptford, incl. New Cross Gate
-    '063WAT232S': ['Lewisham'],                     # Tidal Thames alert area, Greenwich, Lewisham, Southwark...
+FLOOD_AREAS = {                  # floodAreaID: (name in the post, tags)
+    # The names are ours, not the EA's descriptions, which list London boroughs
+    # Brockley readers don't need ("... in Lewisham, Bromley, Greenwich and
+    # Croydon"), his call 3 December 2026.
+    '064FWF43Lewisham': ('Ravensbourne at Lewisham and Ladywell', ['Ladywell', 'Lewisham']),
+    '064WAF43Ravnsbrn': ('River Ravensbourne area', ['Lewisham']),
+    '064FWF43Deptford': ('Ravensbourne at Deptford', ['Lewisham']),
+    '063FWT23BermB': ('Thames at Deptford and New Cross Gate', ['Lewisham']),
+    '063WAT232S': ('Tidal Thames', ['Lewisham']),
 }
 FLOOD_LEVELS = {                 # severityLevel: (emoji and name, what it means), the EA's own words
     1: ('🔴 Severe flood warning', 'Severe flooding. Danger to life.'),
@@ -1737,11 +1740,11 @@ def london_when(iso):
 def flood_item(w):
     area, level = w['floodAreaID'], w['severityLevel']
     name, meaning = FLOOD_LEVELS[level]
-    where = ' '.join((w.get('description') or area).split())
+    where, tags = FLOOD_AREAS[area]
     when = london_when(w.get('timeSeverityChanged') or w.get('timeRaised') or '')
-    text = f'{name}: {where}\n\n{meaning}' + (f'\n\nEnvironment Agency, {when}' if when else '')
+    text = f'{name}: {where}\n\n{meaning}' + (f'\n\n{when}' if when else '')
     return {'kind': 'flood', 'for': f'{area}:{level}:{w.get("timeSeverityChanged", "")}', 'area': area,
-            'level': level, 'text': fit(text), 'tags': FLOOD_AREAS[area], 'url': FLOOD_PAGE + area,
+            'level': level, 'text': fit(text), 'tags': tags, 'url': FLOOD_PAGE + area,
             'card': (f'{where}: flood information', 'Environment Agency flood warnings and advice. '
                      'Contains public sector information licensed under the Open Government Licence v3.0.', '')}
 
