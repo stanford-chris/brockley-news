@@ -327,6 +327,16 @@ def tidy(text):
     return curly(fix_typos(text))
 
 
+UK_RE = re.compile(r'\bUK\b\.?')
+
+
+def uk_dots(text):
+    """'UK' as 'U.K.', house style, his call 3 December 2026 (a Claude line
+    read "The UK Health Security Agency"). A sentence-ending "UK." takes no
+    second stop; "UKHSA" and "co.uk" are left alone."""
+    return UK_RE.sub('U.K.', text)
+
+
 def strip_outlet(title, outlet):
     """'Headline - Ladywell Live' -> 'Headline': the outlet name some sites
     add to their page titles, which the card already shows as its link.
@@ -771,6 +781,7 @@ def opening_url(fhrsid):
 
 
 def fit(text, limit=POST_LIMIT - TAG_LIMIT):
+    text = uk_dots(text)
     return text if len(text) <= limit else text[: limit - 1].rstrip() + '…'
 
 
@@ -1042,6 +1053,11 @@ KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning
 
 
 def card_fields(item, fetcher=fetch):
+    title, description, image = _card_fields(item, fetcher)
+    return uk_dots(title), uk_dots(description), image
+
+
+def _card_fields(item, fetcher=fetch):
     """(title, description, image URL or '') for the link card. The page's
     own tags where it can be read; else the headline, the feed's summary
     (Eastlondonlines' pages carry no og tags, checked 28 November 2026),
@@ -1209,8 +1225,8 @@ def post_text(item):
     # tags (and any via/coverage line), his call 30 November 2026: the old
     # "Lewisham · Eastlondonlines" label only repeated the card. item['text']
     # keeps the label for logs and the review mail's list.
-    text = '' if item.get('kind') == 'news' and not item.get('ai') else item['text']
-    linked_text(tb, text, item.get('links', []))
+    text = uk_dots('' if item.get('kind') == 'news' and not item.get('ai') else item['text'])
+    linked_text(tb, text, [(uk_dots(w), u) for w, u in item.get('links', [])])
     sep = '\n' if text else ''
     if item.get('coverage'):
         outlet, link = item['coverage']

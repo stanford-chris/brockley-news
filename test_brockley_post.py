@@ -234,6 +234,24 @@ class TestTidy(unittest.TestCase):
             title, desc, _ = bp.card_fields(item, lambda url: page)
         self.assertEqual((title, desc), ('Show in Brockley Max', 'It’s on'))
 
+    def test_uk_written_with_stops(self):
+        # His call 3 December 2026: "U.K.", never "UK", in every post.
+        self.assertEqual(bp.uk_dots('The UK Health Security Agency (UKHSA), see co.uk'),
+                         'The U.K. Health Security Agency (UKHSA), see co.uk')
+        self.assertEqual(bp.uk_dots('Born in the UK. Then UK-wide, the UK’s best'),
+                         'Born in the U.K. Then U.K.-wide, the U.K.’s best')
+        self.assertEqual(bp.uk_dots('Already U.K. style'), 'Already U.K. style')
+        self.assertEqual(bp.fit('A UK story'), 'A U.K. story')
+        # A draft held before the change still posts as U.K.
+        item = {'kind': 'news', 'ai': True, 'text': 'The UK Health Security Agency reports cases.',
+                'tags': ['Lewisham']}
+        self.assertTrue(bp.post_text(item).build_text().startswith('The U.K. Health Security Agency'))
+        page = ('<meta property="og:title" content="UK first">'
+                '<meta property="og:description" content="Across the UK.">')
+        card = {'kind': 'news', 'url': 'https://x', 'title': 'UK first', 'outlet': 'Ladywell Live'}
+        with mock.patch.object(bp, '_words', WORDS | {'first', 'across', 'the'}):
+            self.assertEqual(bp.card_fields(card, lambda url: page)[:2], ('U.K. first', 'Across the U.K.'))
+
     def test_typo_place_still_labels_and_keys_untouched(self):
         _, state = bp.plan(None, [], None, NOW)
         s = make_story("Brockly's show", 'https://l.co.uk/t')
