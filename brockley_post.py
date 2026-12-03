@@ -2999,12 +2999,20 @@ def air_reading(text, now):
             'bulletin': bulletin.isoformat()}
 
 
+def pollutant_name(name):
+    """'Nitrogen Dioxide' -> 'nitrogen dioxide', 'PM2.5 Particulate' -> 'PM2.5 particulate':
+    lowercase in running text, his call 3 December 2026, except a word with a
+    digit in it, which is a symbol."""
+    return ' '.join(w if any(c.isdigit() for c in w) else w.lower() for w in name.split())
+
+
 def air_item(r):
+    # No "London Air" credit line, his call 3 December 2026: the link card names it.
     if r['band'] == 'Low':
-        text = '✅ Air pollution at Honor Oak Park is back to Low.\n\nLondon Air'
+        text = '✅ Air pollution at Honor Oak Park is back to low.'
     else:
-        text = (f"{AIR_EMOJI[r['band']]} Air pollution at Honor Oak Park is {r['band']}, "
-                f"index {r['index']} of 10, from {' and '.join(r['pollutants'])}.\n\nLondon Air")
+        text = (f"{AIR_EMOJI[r['band']]} Air pollution at Honor Oak Park is {r['band'].lower()}, "
+                f"index {r['index']} of 10, from {' and '.join(pollutant_name(p) for p in r['pollutants'])}.")
     return {'kind': 'air', 'for': f"{r['band']}:{r['bulletin']}", 'band': r['band'], 'text': fit(text),
             'tags': ['Lewisham'], 'url': AIR_LINK,
             'card': ('Lewisham - Honor Oak Park: London Air',

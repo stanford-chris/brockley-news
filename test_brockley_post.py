@@ -1441,8 +1441,8 @@ class TestAir(unittest.TestCase):
         state = {'air': {'band': 'Low', 'low_since': None}}
         q = self.run_air(state, self.reading(*self.MODERATE))
         self.assertEqual(len(q), 1)
-        self.assertEqual(q[0]['text'], '🟠 Air pollution at Honor Oak Park is Moderate, index 5 of 10, '
-                                       'from PM2.5 Particulate.\n\nLondon Air')
+        self.assertEqual(q[0]['text'], '🟠 Air pollution at Honor Oak Park is moderate, index 5 of 10, '
+                                       'from PM2.5 particulate.')
         self.assertEqual(q[0]['url'], bp.AIR_LINK)
         self.assertIn('air', bp.URGENT_KINDS)
         self.assertEqual(rv.item_id(q[0]), 'air:' + q[0]['for'])
@@ -1452,8 +1452,8 @@ class TestAir(unittest.TestCase):
     def test_higher_band_posts_again_and_a_fall_to_moderate_does_not(self):
         state = {'air': {'band': 'Moderate', 'low_since': None}}
         q = self.run_air(state, self.reading(('PM2.5 Particulate', 8, 'High'), ('PM10 Particulate', 8, 'High')))
-        self.assertTrue(q[0]['text'].startswith('🔴 Air pollution at Honor Oak Park is High, index 8 of 10, '
-                                                'from PM2.5 Particulate and PM10 Particulate.'))
+        self.assertTrue(q[0]['text'].startswith('🔴 Air pollution at Honor Oak Park is high, index 8 of 10, '
+                                                'from PM2.5 particulate and PM10 particulate.'))
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual(self.run_air(state, self.reading(*self.MODERATE)), [])
         self.assertEqual(state['air']['band'], 'High')
@@ -1474,7 +1474,7 @@ class TestAir(unittest.TestCase):
         self.assertEqual(self.run_air(state, at(almost, self.LOW), almost), [])
         t2 = t + timedelta(hours=bp.AIR_CLEAR_HOURS)
         q = self.run_air(state, at(t2, self.LOW), t2)
-        self.assertEqual(q[0]['text'], '✅ Air pollution at Honor Oak Park is back to Low.\n\nLondon Air')
+        self.assertEqual(q[0]['text'], '✅ Air pollution at Honor Oak Park is back to low.')
         bp.mark_posted(state, q[0], t2)
         self.assertEqual(state['air'], {'band': 'Low', 'low_since': None})
         t3 = t2 + timedelta(hours=1)
