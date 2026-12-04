@@ -2013,6 +2013,21 @@ class TestTfL(unittest.TestCase):
         self.assertEqual(q[1]['text'], '🚧 [A2] New Cross Road\n\nLane restrictions for Thames Water works. '
                                        'Until 29 November, 4:00 p.m.')
 
+    def test_road_notice_as_one_sentence(self):
+        """His rewrite, 5 December 2026, of the New Cross Road signal fault."""
+        q = []
+        x = dict(self.road(), location='[A2] NEW CROSS ROAD (SE14 ,SE8 ) (Lewisham)', endDateTime='2026-12-04T23:59:00Z',
+                 comments='[A2] New Cross Road (All approaches) at the junction of [A20] Amersham Road - '
+                          'Traffic signals are out of order.')
+        bp.add_roadworks({'roadworks': []}, q, NOW, set(), fetcher=self.roads(x))
+        self.assertEqual(q[0]['text'], '🚧 All traffic signals are out of order at the junction of New Cross Road (A2) '
+                                       'and Amersham Road (A20) until 4 December, 11:59 p.m.')
+        self.assertEqual(bp.road_sentence('[A2] Old Kent Road (Eastbound) at the junction of Devon Street - Lane one '
+                                          '(of two) is closed due to Thames Water works.', ''),
+                         '🚧 Lane one (of two) is closed due to Thames Water works at the junction of Old Kent Road (A2) '
+                         'and Devon Street, eastbound.')
+        self.assertIsNone(bp.road_sentence('Lane restrictions for Thames Water works.', ''))
+
     def test_road_first_check_and_unreadable(self):
         state = {}
         bp.add_roadworks(state, [], NOW, set(), fetcher=self.roads(self.road()))

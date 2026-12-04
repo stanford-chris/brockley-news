@@ -2661,6 +2661,47 @@ def km_from_brockley(lat, lon):
     return math.hypot(dlat, dlon)
 
 
+# TfL writes each notice "[A2] New Cross Road (All approaches) at the junction
+# of [A20] Amersham Road - Traffic signals are out of order." His rewrite, 5
+# December 2026: one sentence, what is happening first, "🚧 All traffic
+# signals are out of order at the junction of New Cross Road (A2) and
+# Amersham Road (A20) until 4 December, 11:59 p.m." The road number follows
+# the name; "Both directions" goes (it says nothing); "All approaches" on a
+# signal fault becomes "All traffic signals"; a one-way direction
+# ("Eastbound") follows the junction. A notice in any other shape keeps the
+# old heading-and-body form.
+ROAD_NOTICE_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) at the junction of (?P<cross>.+?) [-–] (?P<what>.+)', re.S)
+
+
+def road_name(text):
+    """'New Cross Road (A2)' from '[A2] New Cross Road' or '[A2] NEW CROSS ROAD'."""
+    m = re.match(r'\[([A-Z]\d+[A-Z]?)\]\s*(.+)', text.strip())
+    name, number = (m[2], m[1]) if m else (text.strip(), '')
+    if name.isupper():
+        name = re.sub(r"'S\b", "'s", name.title())
+    return f'{name} ({number})' if number else name
+
+
+def road_sentence(comments, until):
+    """The post text for a TfL road notice in its usual shape, or None."""
+    m = ROAD_NOTICE_RE.fullmatch(comments.strip())
+    if not m:
+        return None
+    first, _, more = m['what'].strip().partition('. ')
+    first = first.rstrip('.')
+    direction = m['dir'].strip().lower()
+    if direction == 'all approaches' and re.match(r'traffic signals\b', first, re.I):
+        first = 'All t' + first[1:]
+    where = f"at the junction of {road_name(m['road'])} and {road_name(m['cross'])}"
+    if direction not in ('both directions', 'all approaches', ''):
+        where += f', {direction},'
+    when = f' until {until}' if until else ''
+    sentence = f'{first} {where}{when}'.rstrip(',') + ('' if (when and until.endswith('.')) else '.')
+    if more:
+        sentence += ' ' + more.strip()
+    return tfl_text('🚧', sentence, sep=' ')
+
+
 def add_roadworks(state, queue, now, held, fetcher=fetch):
     """Queues a post for each new TfL road disruption near Brockley that has
     closures or more than minimal impact."""
@@ -2686,11 +2727,15 @@ def add_roadworks(state, queue, now, held, fetcher=fetch):
     for rid, x in near.items():
         if rid in state['roadworks']:
             continue
-        where = re.sub(r'\s*\(SE\d+\s*\)', '', x.get('location') or 'A road near Brockley').strip()
-        where = re.sub(r'\s*\((?:Lewisham|Southwark|Greenwich)\)$', '', where)
         until = london_when(x.get('endDateTime') or '')
-        body = ' '.join((x.get('comments') or '').split()) + (f' Until {until}' + ('' if until.endswith('.') else '.') if until else '')
-        item = {'kind': 'roadworks', 'for': rid, 'text': tfl_text(f"🚧 {where.title() if where.isupper() else where}", body),
+        comments = ' '.join((x.get('comments') or '').split())
+        text = road_sentence(comments, until)
+        if not text:
+            where = re.sub(r'\s*\((?:SE\d+\s*,?\s*)+\)', '', x.get('location') or 'A road near Brockley', flags=re.I).strip()
+            where = re.sub(r'\s*\((?:Lewisham|Southwark|Greenwich)(?:,\w+)*\)$', '', where)
+            body = comments + (f' Until {until}' + ('' if until.endswith('.') else '.') if until else '')
+            text = tfl_text(f"🚧 {where.title() if where.isupper() else where}", body)
+        item = {'kind': 'roadworks', 'for': rid, 'text': text,
                 'tags': SCHEDULED_TAGS, 'url': ROADS_LINK,
                 'card': ('TfL live traffic status', f'Road disruptions on London\'s main roads. {TFL_CREDIT}.', '')}
         if f'roadworks:{rid}' not in held:
