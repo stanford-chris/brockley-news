@@ -1893,6 +1893,19 @@ class TestTfL(unittest.TestCase):
              'reason': 'WINDRUSH LINE: Christmas Day, 25 December, no service throughout the line.',
              'validityPeriods': [{'fromDate': '2026-12-25T01:30:00Z'}]}
 
+    def test_a_delay_reads_as_one_sentence(self):
+        # 5 December 2026, his wording.
+        severe = {'statusSeverity': 6, 'statusSeverityDescription': 'Severe Delays',
+                  'reason': 'WINDRUSH LINE: Severe delays between Highbury & Islington and West Croydon/Crystal Palace '
+                            'due to an earlier customer incident at Dalston Junction. GOOD SERVICE on the rest of the line.',
+                  'validityPeriods': [{'fromDate': '2026-12-05T08:00:00Z'}]}
+        self.assertEqual([i['text'] for i in self.run_line({'windrush': []}, severe)],
+                         ['🚆 Windrush line: There are severe delays between Highbury & Islington and West Croydon/Crystal '
+                          'Palace due to an earlier customer incident at Dalston Junction. There is good service on the '
+                          'rest of the line.'])
+        self.assertEqual([i['text'] for i in self.run_line({'windrush': []}, self.DELAYS)],
+                         ['🚆 Windrush line: There are minor delays due to an earlier signal failure.'])
+
     def test_only_brockleys_stretch(self):
         self.assertEqual(self.run_line({'windrush': []}, self.ELSEWHERE), [])
         self.assertEqual(len(self.run_line({'windrush': []}, self.WHOLE)), 1)

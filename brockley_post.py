@@ -2212,6 +2212,28 @@ def windrush_reason(st):
     return ' '.join(re.sub(r'^\s*WINDRUSH LINE:\s*', '', st.get('reason') or '', flags=re.I).split())
 
 
+# A delay notice reads as one sentence after the heading, his wording 5
+# December 2026: "🚆 Windrush line: There are severe delays between Highbury &
+# Islington and West Croydon/Crystal Palace due to... There is good service on
+# the rest of the line." in place of the status as a heading over TfL's
+# "Severe delays between..." and its "GOOD SERVICE on the rest of the line."
+# Only when TfL's notice opens with the status itself; a closure notice opens
+# with its dates, so it keeps the status heading and its own paragraph.
+WINDRUSH_LEAD_RE = re.compile(r'((?:severe|minor) delays|(?:reduced|no) service)\b', re.I)
+
+
+def windrush_live(st):
+    """(head, body, sep) for a live Windrush post."""
+    body = windrush_reason(st) or 'See TfL for details.'
+    body = re.sub(r'(^|[.!?]\s+)good service\b', r'\1There is good service', body, flags=re.I)
+    body = re.sub(r'\bGOOD SERVICE\b', 'good service', body)
+    m = WINDRUSH_LEAD_RE.match(body)
+    if m:
+        verb = 'are' if m[1].lower().endswith('delays') else 'is'
+        return '🚆 Windrush line:', f'There {verb} {m[1].lower()}{body[m.end():]}', ' '
+    return f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption').lower()}", body, '\n\n'
+
+
 def windrush_seen_keys(key, st):
     """The start key and the wording key: either one seen means already posted."""
     return [key, f"{st.get('statusSeverityDescription')}|{windrush_reason(st)}"]
@@ -2262,8 +2284,8 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
         if any(k in seen for k in keys):                        # same notice, another night or a new start
             posted.append(key)
             continue
-        text, replies = tfl_thread(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption').lower()}",
-                                   windrush_reason(st) or 'See TfL for details.', SCHEDULED_TAGS)
+        head, body, sep = windrush_live(st)
+        text, replies = tfl_thread(head, body, SCHEDULED_TAGS, sep)
         item = {'kind': 'windrush', 'for': key, 'key': key, 'seen': keys, 'text': text, 'replies': replies,
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
