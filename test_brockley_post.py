@@ -2023,7 +2023,7 @@ class TestTfL(unittest.TestCase):
             self.road(), self.road('TIMS-2', severity='Minimal'), self.road('TIMS-3', severity='Minimal', closures=True),
             self.road('TIMS-4', point='[-0.1276,51.5072]')))            # Westminster: too far
         self.assertEqual([i['for'] for i in q], ['TIMS-3', 'TIMS-1'])
-        self.assertEqual(q[1]['text'], '🚧 [A2] New Cross Road\n\nLane restrictions for Thames Water works. '
+        self.assertEqual(q[1]['text'], '🚧 New Cross Road\n\n💧 Lane restrictions for Thames Water works. '
                                        'Until 29 November, 4:00 p.m.')
 
     def test_road_notice_as_one_sentence(self):
@@ -2044,11 +2044,33 @@ class TestTfL(unittest.TestCase):
                                           'Crawley Road - Road is closed due to Thames Water works.', '11 December, 11:59 p.m.'),
                          '🚧 Westbury Avenue\n\n💧 Road is closed due to Thames Water works on Westbury Avenue (A1080) '
                          'between Green Lanes (A105) and Crawley Road until 11 December, 11:59 p.m.')
-        self.assertIsNone(bp.road_sentence('[A40] Westway (Westbound) between [A5] Edgware Road and [A3220] Northern '
-                                           'Roundabout - [A40] Westway (Westbound) between [A5] Edgware Road and [A3220] '
-                                           'Northern Roundabout is reduced to two lanes.', ''))
-        self.assertIsNone(bp.road_sentence('[A297] St Helier Avenue (Both directions) between Rose Hill Roundabout and '
-                                           'Dore Gardens. - Various lane closures between Boxley Road and Newhouse Walk.', ''))
+        self.assertEqual(bp.road_sentence('[A40] Westway (Westbound) between [A5] Edgware Road and [A3220] Northern '
+                                          'Roundabout - [A40] Westway (Westbound) between [A5] Edgware Road and [A3220] '
+                                          'Northern Roundabout is reduced to two lanes.', '5 December, 11:59 p.m.'),
+                         '🚧 Westway\n\n🦺 Westway (A40) is reduced to two lanes between Edgware Road (A5) and Northern '
+                         'Roundabout (A3220), westbound, until 5 December, 11:59 p.m.')
+        self.assertEqual(bp.road_sentence('[A297] St Helier Avenue (Both directions) between Rose Hill Roundabout and '
+                                          'Dore Gardens. - Various lane closures from 9 November to 16 February 2027 '
+                                          'between Boxley Road and Newhouse Walk.', '16 February, 6:00 p.m.'),
+                         '🚧 St Helier Avenue\n\n🦺 Various lane closures from 9 November to 16 February 2027 on St '
+                         'Helier Avenue (A297) between Boxley Road and Newhouse Walk.')
+        self.assertEqual(bp.road_sentence('[A297] St Helier Avenue (Both directions) between Morden Roundabout and Rose '
+                                          'Hill Roundabout - Nightly road closure between 20:30 – 05:30 to facilitate '
+                                          'resurfacing works.', ''),
+                         '🚧 St Helier Avenue\n\n🛣️ Nightly road closure between 8:30 p.m. and 5:30 a.m. to facilitate '
+                         'resurfacing works on St Helier Avenue (A297) between Morden Roundabout and Rose Hill Roundabout.')
+        self.assertEqual(bp.road_sentence('Robin Hood Way (Northbound) at Robin Hood Roundabout - Robin Hood Roundabout '
+                                          'is blocked due to a collision. Additionally, the A3 is down to one lane.', ''),
+                         '🚧 Robin Hood Way\n\n💥 Robin Hood Roundabout is blocked due to a collision on Robin Hood Way, '
+                         'northbound. Additionally, the A3 is down to one lane.')
+        self.assertEqual(bp.road_sentence('[A2] Lewisham Way (Both directions) at Brockley Cross - The road is closed for an '
+                                          'event taking place at this location.', ''),
+                         '🚧 Lewisham Way\n\n🎪 The road is closed for an event taking place at Brockley Cross on '
+                         'Lewisham Way (A2).')
+        self.assertIsNone(bp.road_sentence('Winter Wonderland - Hyde Park - [A4202] Park Lane (All approaches) at Hyde '
+                                           'Park - Winter Wonderland is taking place at this location.', ''))
+        self.assertEqual(bp.road_fallback({'location': '[A40] WESTWAY (W2 ) (Westminster)', 'subCategory': 'TfL works'},
+                                          'Something TfL wrote.', ''), '🚧 Westway\n\n🦺 Something TfL wrote.')
         self.assertEqual(bp.road_emoji('Temporary traffic signals in operation due to gas works.'), '🔥')
         self.assertEqual(bp.road_emoji('The lights are all out at this location.', 'Traffic signal fault'), '🚦')
         self.assertEqual(bp.road_emoji('Lane restriction in place due to works.'), '🦺')

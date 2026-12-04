@@ -2691,15 +2691,13 @@ def km_from_brockley(lat, lon):
 # December, 11:59 p.m." (the emoji by kind: ROAD_EMOJI). The road number follows
 # the name; "Both directions" goes (it says nothing); "All approaches" on a
 # signal fault becomes "All traffic signals"; a one-way direction
-# ("Eastbound") follows the junction. A notice in any other shape keeps the
-# old heading-and-body form.
+# ("Eastbound") follows the junction. A notice in no known shape keeps TfL's
+# words (road_fallback).
 ROAD_NOTICE_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) at the junction of (?P<cross>.+?) [-–] (?P<what>.+)', re.S)
 # A stretch, "[A1080] Westbury Avenue (Both directions) between [A105] Green
 # Lanes and Crawley Road - Road is closed...", becomes "...on Westbury Avenue
 # (A1080) between Green Lanes (A105) and Crawley Road", his yes 5 December
-# 2026 to the plain cases only: a description that names its own stretch or
-# repeats the road ("...Westway (Westbound) between [A5]...", "lane closures
-# ... between Boxley Road and...") keeps the old form, not a doubled clause.
+# 2026; the harder stretches are handled in road_sentence below.
 ROAD_STRETCH_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) between (?P<a>.+?) and (?P<b>.+?)\.? [-–] (?P<what>.+)', re.S)
 
 
@@ -2731,28 +2729,82 @@ def road_emoji(text, sub_category=''):
     return '🦺'
 
 
+# Three more shapes, his picks 5 December 2026 (1A, 2A, 3A, 4A of a plan):
+#   - a stretch whose description opens by repeating it ("[A40] Westway
+#     (Westbound) between... - [A40] Westway (Westbound) between... is
+#     reduced to two lanes") takes the road as its subject: "Westway (A40) is
+#     reduced to two lanes... between Edgware Road (A5) and...";
+#   - "between 20:30 – 05:30" is a time, not a second stretch;
+#   - a description with its own, narrower stretch ("lane closures... between
+#     Boxley Road and Newhouse Walk") keeps it, with the road put in front of
+#     it, and TfL's wider stretch goes; a description that gives its own end
+#     date ("to 16 February 2027") drops the "until";
+#   - "Robin Hood Way (Northbound) at Robin Hood Roundabout - ..." adds only
+#     "on Robin Hood Way, northbound" when the description already names the
+#     place, and "at this location" becomes "at <place>". An event-name prefix
+#     ("Winter Wonderland - Hyde Park - [A4202] Park Lane...") is left alone.
+ROAD_AT_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) at (?!the junction of\b)(?P<place>.+?)\.? [-–] (?P<what>.+)', re.S)
+OWN_END_RE = re.compile(rf'\b(?:to|until) \d{{1,2}} {_MONTH}', re.I)
+
+
 def road_sentence(comments, until, sub_category=''):
-    """The post text for a TfL road notice in its usual shape, or None."""
-    m = ROAD_NOTICE_RE.fullmatch(comments.strip())
-    s = None if m else ROAD_STRETCH_RE.fullmatch(comments.strip())
-    if s and not re.search(r'\bbetween\b|\[', s['what'], re.I):
-        m = s
-    elif not m:
+    """The post text for a TfL road notice in a shape it knows, or None."""
+    c = comments.strip()
+    for kind, rx in (('junction', ROAD_NOTICE_RE), ('stretch', ROAD_STRETCH_RE), ('at', ROAD_AT_RE)):
+        m = rx.fullmatch(c)
+        if m:
+            break
+    else:
         return None
-    first, _, more = m['what'].strip().partition('. ')
-    first = first.rstrip('.')
+    if re.search(r'\s[-–]\s', m['road']):                       # an event-name prefix
+        return None
+    what, road = m['what'].strip(), road_name(m['road'])
     direction = m['dir'].strip().lower()
+    if kind == 'junction':
+        where = f"at the junction of {road} and {road_name(m['cross'])}"
+    elif kind == 'stretch':
+        stretch = f"between {road_name(m['a'])} and {road_name(m['b'])}"
+        lead = re.match(r'(?P<road>.+?) \([^)]*\) between .+? and .+?(?=\.? [-–] )', c)[0]
+        if what.startswith(lead):                               # 1A: the description repeats it
+            what, where = road + what[len(lead):], stretch
+        elif re.search(r'\bbetween (?=[A-Z\[])', what):         # 3A: its own, narrower stretch
+            what = re.sub(r'\bbetween (?=[A-Z\[])', f'on {road} between ', what, count=1)
+            where = ''
+        else:
+            where = f'on {road} {stretch}'
+    else:
+        place = m['place'].strip()
+        if re.search(r'\bat this location\b', what, re.I):
+            what, where = re.sub(r'\bat this location\b', f'at {place}', what, flags=re.I), f'on {road}'
+        elif place.lower() in what.lower():
+            where = f'on {road}'
+        else:
+            where = f'at {place} on {road}'
+    if '[' in what:
+        return None
+    first, _, more = what.partition('. ')
+    first = first.rstrip('.')
     if direction == 'all approaches' and re.match(r'traffic signals\b', first, re.I):
         first = 'All t' + first[1:]
-    where = (f"at the junction of {road_name(m['road'])} and {road_name(m['cross'])}" if m is not s else
-             f"on {road_name(m['road'])} between {road_name(m['a'])} and {road_name(m['b'])}")
     if direction not in ('both directions', 'all approaches', ''):
         where += f', {direction},'
-    when = f' until {until}' if until else ''
-    sentence = f'{first} {where}{when}'.rstrip(',') + ('' if (when and until.endswith('.')) else '.')
+    when = f' until {until}' if until and not OWN_END_RE.search(first) else ''
+    sentence = re.sub(r'\s+', ' ', f'{first} {where}{when}').strip().rstrip(',')
+    sentence += '' if (when and until.endswith('.')) else '.'
     if more:
         sentence += ' ' + more.strip()
     return tfl_text(f"🚧 {road_name(m['road'], number=False)}", f"{road_emoji(m['what'], sub_category)} {sentence}")
+
+
+def road_fallback(x, comments, until):
+    """0A, his pick 5 December 2026: a notice in no shape road_sentence knows
+    keeps TfL's words, under the road's plain name and with its emoji."""
+    where = x.get('location') or ''
+    where = re.sub(r'\s*\((?:[A-Z]{1,2}\d[\dA-Z]?\s*,?\s*)+\)', '', where, flags=re.I)
+    where = re.sub(r'\s*\([^()]*\)\s*$', '', where).strip()
+    head = road_name(where, number=False) if where else 'A road near Brockley'
+    body = comments + (f' Until {until}' + ('' if until.endswith('.') else '.') if until else '')
+    return tfl_text(f'🚧 {head}', f"{road_emoji(comments, x.get('subCategory') or '')} {body}")
 
 
 def add_roadworks(state, queue, now, held, fetcher=fetch):
@@ -2784,10 +2836,7 @@ def add_roadworks(state, queue, now, held, fetcher=fetch):
         comments = ' '.join((x.get('comments') or '').split())
         text = road_sentence(comments, until, x.get('subCategory') or '')
         if not text:
-            where = re.sub(r'\s*\((?:SE\d+\s*,?\s*)+\)', '', x.get('location') or 'A road near Brockley', flags=re.I).strip()
-            where = re.sub(r'\s*\((?:Lewisham|Southwark|Greenwich)(?:,\w+)*\)$', '', where)
-            body = comments + (f' Until {until}' + ('' if until.endswith('.') else '.') if until else '')
-            text = tfl_text(f"🚧 {where.title() if where.isupper() else where}", body)
+            text = road_fallback(x, comments, until)
         item = {'kind': 'roadworks', 'for': rid, 'text': text,
                 'tags': SCHEDULED_TAGS, 'url': ROADS_LINK,
                 'card': ('TfL live traffic status', f'Road disruptions on London\'s main roads. {TFL_CREDIT}.', '')}
