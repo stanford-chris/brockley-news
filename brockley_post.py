@@ -2685,9 +2685,10 @@ def km_from_brockley(lat, lon):
 
 # TfL writes each notice "[A2] New Cross Road (All approaches) at the junction
 # of [A20] Amersham Road - Traffic signals are out of order." His rewrite, 5
-# December 2026: one sentence, what is happening first, "🚧 All traffic
-# signals are out of order at the junction of New Cross Road (A2) and
-# Amersham Road (A20) until 4 December, 11:59 p.m." The road number follows
+# December 2026: the road as a heading, then one sentence, what is happening
+# first: "🚧 New Cross Road" then "🚦 All traffic signals are out of order at
+# the junction of New Cross Road (A2) and Amersham Road (A20) until 4
+# December, 11:59 p.m." (the emoji by kind: ROAD_EMOJI). The road number follows
 # the name; "Both directions" goes (it says nothing); "All approaches" on a
 # signal fault becomes "All traffic signals"; a one-way direction
 # ("Eastbound") follows the junction. A notice in any other shape keeps the
@@ -2695,16 +2696,35 @@ def km_from_brockley(lat, lon):
 ROAD_NOTICE_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) at the junction of (?P<cross>.+?) [-–] (?P<what>.+)', re.S)
 
 
-def road_name(text):
-    """'New Cross Road (A2)' from '[A2] New Cross Road' or '[A2] NEW CROSS ROAD'."""
+def road_name(text, number=True):
+    """'New Cross Road (A2)' from '[A2] New Cross Road' or '[A2] NEW CROSS ROAD';
+    'New Cross Road' with number=False."""
     m = re.match(r'\[([A-Z]\d+[A-Z]?)\]\s*(.+)', text.strip())
-    name, number = (m[2], m[1]) if m else (text.strip(), '')
+    name, number = (m[2], m[1] if number else '') if m else (text.strip(), '')
     if name.isupper():
         name = re.sub(r"'S\b", "'s", name.title())
     return f'{name} ({number})' if number else name
 
 
-def road_sentence(comments, until):
+# The second line's emoji says what kind of disruption it is, his ask 5
+# December 2026: the notice's own words first (whose works), then TfL's
+# subCategory, then 🦺 for works of any other kind.
+# "Temporary traffic signals" are a symptom of most works, so 🚦 is for a
+# fault only, and the works' cause wins otherwise.
+ROAD_EMOJI = ((r'traffic signal fault|out of order|\ball out\b', '🚦'), (r'\bthames water\b|\bwater\b|\bsewer', '💧'),
+              (r'\bgas\b|\bSGN\b|\bcadent\b', '🔥'), (r'\bUKPN\b|\belectric', '⚡'),
+              (r'\bopenreach\b|\bBT\b|\btelecom|\bfibre\b', '📞'), (r'resurfacing|carriageway', '🛣️'), (r'cycle ?(?:lane|way)|cycling', '🚲'), (r'\bbus (?:lane|shelter|stop)', '🚌'),
+              (r'collision', '💥'), (r'breakdown|broken down', '🚗'), (r'\bfire\b', '🚒'), (r'event', '🎪'))
+
+
+def road_emoji(text, sub_category=''):
+    for pattern, emoji in ROAD_EMOJI:
+        if re.search(pattern, text, re.I) or re.search(pattern, sub_category, re.I):
+            return emoji
+    return '🦺'
+
+
+def road_sentence(comments, until, sub_category=''):
     """The post text for a TfL road notice in its usual shape, or None."""
     m = ROAD_NOTICE_RE.fullmatch(comments.strip())
     if not m:
@@ -2721,7 +2741,7 @@ def road_sentence(comments, until):
     sentence = f'{first} {where}{when}'.rstrip(',') + ('' if (when and until.endswith('.')) else '.')
     if more:
         sentence += ' ' + more.strip()
-    return tfl_text('🚧', sentence, sep=' ')
+    return tfl_text(f"🚧 {road_name(m['road'], number=False)}", f"{road_emoji(m['what'], sub_category)} {sentence}")
 
 
 def add_roadworks(state, queue, now, held, fetcher=fetch):
@@ -2751,7 +2771,7 @@ def add_roadworks(state, queue, now, held, fetcher=fetch):
             continue
         until = london_when(x.get('endDateTime') or '')
         comments = ' '.join((x.get('comments') or '').split())
-        text = road_sentence(comments, until)
+        text = road_sentence(comments, until, x.get('subCategory') or '')
         if not text:
             where = re.sub(r'\s*\((?:SE\d+\s*,?\s*)+\)', '', x.get('location') or 'A road near Brockley', flags=re.I).strip()
             where = re.sub(r'\s*\((?:Lewisham|Southwark|Greenwich)(?:,\w+)*\)$', '', where)

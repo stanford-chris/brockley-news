@@ -2033,13 +2033,16 @@ class TestTfL(unittest.TestCase):
                  comments='[A2] New Cross Road (All approaches) at the junction of [A20] Amersham Road - '
                           'Traffic signals are out of order.')
         bp.add_roadworks({'roadworks': []}, q, NOW, set(), fetcher=self.roads(x))
-        self.assertEqual(q[0]['text'], '🚧 All traffic signals are out of order at the junction of New Cross Road (A2) '
-                                       'and Amersham Road (A20) until 4 December, 11:59 p.m.')
+        self.assertEqual(q[0]['text'], '🚧 New Cross Road\n\n🚦 All traffic signals are out of order at the junction '
+                                       'of New Cross Road (A2) and Amersham Road (A20) until 4 December, 11:59 p.m.')
         self.assertEqual(bp.road_sentence('[A2] Old Kent Road (Eastbound) at the junction of Devon Street - Lane one '
                                           '(of two) is closed due to Thames Water works.', ''),
-                         '🚧 Lane one (of two) is closed due to Thames Water works at the junction of Old Kent Road (A2) '
+                         '🚧 Old Kent Road\n\n💧 Lane one (of two) is closed due to Thames Water works at the junction of Old Kent Road (A2) '
                          'and Devon Street, eastbound.')
         self.assertIsNone(bp.road_sentence('Lane restrictions for Thames Water works.', ''))
+        self.assertEqual(bp.road_emoji('Temporary traffic signals in operation due to gas works.'), '🔥')
+        self.assertEqual(bp.road_emoji('The lights are all out at this location.', 'Traffic signal fault'), '🚦')
+        self.assertEqual(bp.road_emoji('Lane restriction in place due to works.'), '🦺')
 
     def test_road_first_check_and_unreadable(self):
         state = {}
