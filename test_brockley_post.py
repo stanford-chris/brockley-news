@@ -2040,6 +2040,15 @@ class TestTfL(unittest.TestCase):
                          '🚧 Old Kent Road\n\n💧 Lane one (of two) is closed due to Thames Water works at the junction of Old Kent Road (A2) '
                          'and Devon Street, eastbound.')
         self.assertIsNone(bp.road_sentence('Lane restrictions for Thames Water works.', ''))
+        self.assertEqual(bp.road_sentence('[A1080] Westbury Avenue (Both directions) between [A105] Green Lanes and '
+                                          'Crawley Road - Road is closed due to Thames Water works.', '11 December, 11:59 p.m.'),
+                         '🚧 Westbury Avenue\n\n💧 Road is closed due to Thames Water works on Westbury Avenue (A1080) '
+                         'between Green Lanes (A105) and Crawley Road until 11 December, 11:59 p.m.')
+        self.assertIsNone(bp.road_sentence('[A40] Westway (Westbound) between [A5] Edgware Road and [A3220] Northern '
+                                           'Roundabout - [A40] Westway (Westbound) between [A5] Edgware Road and [A3220] '
+                                           'Northern Roundabout is reduced to two lanes.', ''))
+        self.assertIsNone(bp.road_sentence('[A297] St Helier Avenue (Both directions) between Rose Hill Roundabout and '
+                                           'Dore Gardens. - Various lane closures between Boxley Road and Newhouse Walk.', ''))
         self.assertEqual(bp.road_emoji('Temporary traffic signals in operation due to gas works.'), '🔥')
         self.assertEqual(bp.road_emoji('The lights are all out at this location.', 'Traffic signal fault'), '🚦')
         self.assertEqual(bp.road_emoji('Lane restriction in place due to works.'), '🦺')

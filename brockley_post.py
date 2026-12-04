@@ -2694,6 +2694,13 @@ def km_from_brockley(lat, lon):
 # ("Eastbound") follows the junction. A notice in any other shape keeps the
 # old heading-and-body form.
 ROAD_NOTICE_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) at the junction of (?P<cross>.+?) [-–] (?P<what>.+)', re.S)
+# A stretch, "[A1080] Westbury Avenue (Both directions) between [A105] Green
+# Lanes and Crawley Road - Road is closed...", becomes "...on Westbury Avenue
+# (A1080) between Green Lanes (A105) and Crawley Road", his yes 5 December
+# 2026 to the plain cases only: a description that names its own stretch or
+# repeats the road ("...Westway (Westbound) between [A5]...", "lane closures
+# ... between Boxley Road and...") keeps the old form, not a doubled clause.
+ROAD_STRETCH_RE = re.compile(r'(?P<road>.+?) \((?P<dir>[^)]*)\) between (?P<a>.+?) and (?P<b>.+?)\.? [-–] (?P<what>.+)', re.S)
 
 
 def road_name(text, number=True):
@@ -2727,14 +2734,18 @@ def road_emoji(text, sub_category=''):
 def road_sentence(comments, until, sub_category=''):
     """The post text for a TfL road notice in its usual shape, or None."""
     m = ROAD_NOTICE_RE.fullmatch(comments.strip())
-    if not m:
+    s = None if m else ROAD_STRETCH_RE.fullmatch(comments.strip())
+    if s and not re.search(r'\bbetween\b|\[', s['what'], re.I):
+        m = s
+    elif not m:
         return None
     first, _, more = m['what'].strip().partition('. ')
     first = first.rstrip('.')
     direction = m['dir'].strip().lower()
     if direction == 'all approaches' and re.match(r'traffic signals\b', first, re.I):
         first = 'All t' + first[1:]
-    where = f"at the junction of {road_name(m['road'])} and {road_name(m['cross'])}"
+    where = (f"at the junction of {road_name(m['road'])} and {road_name(m['cross'])}" if m is not s else
+             f"on {road_name(m['road'])} between {road_name(m['a'])} and {road_name(m['b'])}")
     if direction not in ('both directions', 'all approaches', ''):
         where += f', {direction},'
     when = f' until {until}' if until else ''
