@@ -1179,7 +1179,10 @@ def send(client, item):
                 print(f'  thumbnail upload failed: {exc}')
     embed = models.AppBskyEmbedExternal.Main(external=models.AppBskyEmbedExternal.External(
         uri=item['url'], title=title, description=description, thumb=thumb))
-    return client.send_post(text=post_text(item), embed=embed, langs=['en'])
+    root = client.send_post(text=post_text(item), embed=embed, langs=['en'])
+    if item.get('replies'):                     # a long TfL notice goes on under its card
+        send_replies(client, root, item['replies'])
+    return root
 
 
 def send_replies(client, root, replies):
@@ -2042,6 +2045,51 @@ def tfl_text(head, body, limit=POST_LIMIT - TAG_LIMIT, sep='\n\n'):
     return f'{head}{sep}{body}'
 
 
+# A notice too long for one post goes on in a reply under it, his pick 4
+# December 2026 (option 1 of five), after "...Clapham Junction / New Cross /
+# New…" cut off a weekend closure before New Cross Gate and the replacement
+# buses. The post keeps the whole sentences that fit; the rest follows word
+# for word in replies. Rejected: dropping the rest (lost "Replacement bus
+# services operate"), rewording TfL by rule, a Claude summary (these posts
+# skip review), leaning on the link card. The room is the real tag line's,
+# not TAG_LIMIT's 60: Windrush posts carry no A.I. marker.
+SENTENCE_END_RE = re.compile(r'(?<=[.!?])(?<!a\.m\.)(?<!p\.m\.)\s+(?=[A-Z0-9])')
+
+
+def word_cut(text, room):
+    """(first, rest): text cut to room on a whole word, first ending '…'."""
+    cut = text[:room - 1]
+    if ' ' in cut[-40:]:
+        cut = cut[:cut.rindex(' ')]
+    cut = cut.rstrip(' ,;:-–')
+    return cut + '…', text[len(cut):].lstrip(' ,;:-–')
+
+
+def fill(sentences, room):
+    """(text, rest): as many whole sentences as fit in room, at least part of one."""
+    text = ''
+    while sentences and len((text + ' ' if text else '') + sentences[0]) <= room:
+        text += (' ' if text else '') + sentences.pop(0)
+    if not text and sentences:
+        text, sentences[0] = word_cut(sentences[0], room)
+    return text, sentences
+
+
+def tfl_thread(head, body, tags, sep='\n\n'):
+    """(post text, replies): head and the tidied body, the overflow in replies
+    of whole sentences, each reply within POST_LIMIT."""
+    body = tfl_tidy(clock_times(body))
+    limit = POST_LIMIT - len(' '.join('#' + t for t in tags)) - 2
+    if len(head) + len(sep) + len(body) <= limit:
+        return f'{head}{sep}{body}', []
+    first, rest = fill(SENTENCE_END_RE.split(body), limit - len(head) - len(sep))
+    replies = []
+    while rest:
+        text, rest = fill(rest, POST_LIMIT)
+        replies.append({'text': text})
+    return f'{head}{sep}{first}', replies
+
+
 # TfL's notices, tidied for a post, his call 1 December 2026 after the 484
 # diversion went out as "LEWISHAM HIGH STREET, SE13 - Nightly, between 21:00 -
 # 05:00 from 30 November 2026 until 05 December 2026, ROUTES 484 P4 will be...".
@@ -2204,9 +2252,9 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
         if any(k in seen for k in keys):                        # same notice, another night or a new start
             posted.append(key)
             continue
-        item = {'kind': 'windrush', 'for': key, 'key': key, 'seen': keys,
-                'text': tfl_text(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption').lower()}",
-                                 windrush_reason(st) or 'See TfL for details.'),
+        text, replies = tfl_thread(f"🚆 Windrush line: {st.get('statusSeverityDescription', 'disruption').lower()}",
+                                   windrush_reason(st) or 'See TfL for details.', SCHEDULED_TAGS)
+        item = {'kind': 'windrush', 'for': key, 'key': key, 'seen': keys, 'text': text, 'replies': replies,
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
         if f'windrush:{key}' not in held:
@@ -2251,10 +2299,10 @@ def add_windrush_ahead(state, queue, now, held, fetcher=fetch):
         if wk in now_on or wk in seen:
             continue
         start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
+        text, replies = tfl_thread(f"🗓️ Windrush line tomorrow: {st.get('statusSeverityDescription', 'disruption').lower()}",
+                                   windrush_reason(st) or 'See TfL for details.', SCHEDULED_TAGS)
         item = {'kind': 'windrush', 'for': f"ahead:{st.get('statusSeverityDescription')}:{start}", 'key': None,
-                'ahead': True, 'seen': [wk],
-                'text': tfl_text(f"🗓️ Windrush line tomorrow: {st.get('statusSeverityDescription', 'disruption').lower()}",
-                                 windrush_reason(st) or 'See TfL for details.'),
+                'ahead': True, 'seen': [wk], 'text': text, 'replies': replies,
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,
                 'card': ('Windrush line status', f'Live London Overground status from TfL. {TFL_CREDIT}.', '')}
         if f'windrush:{item["for"]}' not in held:

@@ -1963,10 +1963,33 @@ class TestTfL(unittest.TestCase):
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual((state['windrush'], self.run_line(state, self.GOOD)), ([], []))
 
-    def test_long_reason_is_cut_and_credit_is_in_the_card(self):
+    def test_long_reason_goes_on_in_replies(self):
+        # The weekend closure posted 4 December 2026 as "...New Cross / New…".
+        reason = ('WINDRUSH LINE: From 0100 Saturday 5 and all day Sunday 6 December, including Friday and Saturday '
+                  'Night Overground, no service between Highbury & Islington and Battersea Park / Clapham Junction / '
+                  'New Cross / New Cross Gate. Use MILDMAY LINE services between Highbury & Islington, Canonbury and '
+                  'Dalston Kingsland. Replacement bus services operate.')
+        item = self.run_line({'windrush': []}, dict(self.PART, reason=reason))[0]
+        self.assertTrue(item['text'].endswith('New Cross Gate.'))
+        self.assertIn('From 1 a.m. Saturday 5', item['text'])                    # "a.m." is not a sentence end
+        self.assertEqual([r['text'] for r in item['replies']],
+                         ['Use MILDMAY LINE services between Highbury & Islington, Canonbury and Dalston Kingsland. '
+                          'Replacement bus services operate.'])
+        self.assertLessEqual(len(item['text']) + 2 + len('#Brockley #Lewisham'), bp.POST_LIMIT)
+
+    def test_short_reason_has_no_replies(self):
+        self.assertEqual(self.run_line({'windrush': []}, self.PART)[0]['replies'], [])
+
+    def test_one_long_sentence_is_cut_on_a_word_and_carried_on(self):
+        text, replies = bp.tfl_thread('🚆 Windrush line: part closure', 'word ' * 120, bp.SCHEDULED_TAGS)
+        self.assertTrue(text.endswith('word…'))
+        self.assertTrue(all(len(r['text']) <= bp.POST_LIMIT for r in replies))
+        words = (text.split('\n\n', 1)[1] + ' ' + ' '.join(r['text'] for r in replies)).replace('…', ' ').split()
+        self.assertEqual(len(words), 120)                                         # every word, none lost
+
+    def test_long_reason_credit_is_in_the_card(self):
         long = dict(self.PART, reason='WINDRUSH LINE: ' + 'word ' * 120)
         text = self.run_line({'windrush': []}, long)[0]['text']
-        self.assertLessEqual(len(text), bp.POST_LIMIT - bp.TAG_LIMIT)
         self.assertTrue(text.endswith('…'))
         self.assertNotIn('Powered by', text)
 
@@ -2129,6 +2152,20 @@ class TestCardKinds(unittest.TestCase):
         bp.send(client, item)
         embed = client.send_post.call_args.kwargs['embed']
         self.assertEqual(embed.external.uri, bp.AIR_LINK)
+
+    def test_send_card_post_threads_its_replies(self):
+        # Windrush notices carry a link card AND replies; only card-less
+        # posts sent replies before 4 December 2026.
+        item = {'kind': 'windrush', 'for': 'k', 'text': 'head\n\nfirst.', 'tags': ['Brockley'],
+                'url': bp.WINDRUSH_LINK, 'card': ('Windrush line status', 'TfL.', ''),
+                'replies': [{'text': 'second.'}]}
+        client = mock.Mock()
+        client.send_post.return_value = mock.Mock(uri='at://did:plc:x/app.bsky.feed.post/1', cid='bafyx')
+        bp.send(client, item)
+        self.assertEqual(client.send_post.call_count, 2)
+        reply = client.send_post.call_args_list[1].kwargs
+        self.assertEqual(reply['reply_to'].parent.uri, 'at://did:plc:x/app.bsky.feed.post/1')
+        self.assertEqual(reply['text'].build_text(), 'second.')
 
     def test_brockley_max_is_a_lewisham_feed(self):
         self.assertIn(('Brockley Max', 'https://brockleymax.co.uk/feed/'), bp.FEEDS)
