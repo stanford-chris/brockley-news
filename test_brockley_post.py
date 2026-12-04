@@ -1855,7 +1855,7 @@ class TestTfL(unittest.TestCase):
     def test_new_disruption_posts_once_in_tfl_words(self):
         state = {'windrush': []}
         q = self.run_line(state, self.PART)
-        self.assertEqual(q[0]['text'], '🚆 Windrush line: part closure\n\nSaturday 28 and Sunday 29 November, no service '
+        self.assertEqual(q[0]['text'], '🚆 Windrush line: part closure\n\nSaturday, 28 November and Sunday, 29 November, no service '
                                        'between Highbury & Islington and New Cross Gate.')
         bp.mark_posted(state, q[0], NOW)
         reworded = dict(self.PART, reason='WINDRUSH LINE: reworded, same closure.')
@@ -1881,8 +1881,8 @@ class TestTfL(unittest.TestCase):
             for item in self.run_line(state, *statuses):
                 posts.append(item['text'])
                 bp.mark_posted(state, item, NOW)
-        self.assertEqual(posts, ['🚆 Windrush line: part closure\n\nMonday 30 November, Tuesday 1, Wednesday 2 and '
-                                 'Thursday 3 December, after 10:15 p.m. each evening, no service between Sydenham '
+        self.assertEqual(posts, ['🚆 Windrush line: part closure\n\nMonday, 30 November, Tuesday, 1 December, Wednesday, 2 December and '
+                                 'Thursday, 3 December, after 10:15 p.m. each evening, no service between Sydenham '
                                  'and West Croydon.'])
 
     ELSEWHERE = {'statusSeverity': 5, 'statusSeverityDescription': 'Part Closure',
@@ -1915,7 +1915,7 @@ class TestTfL(unittest.TestCase):
         state = {'windrush': []}
         q = self.run_ahead(state, [], [self.NIGHTLY, self.ELSEWHERE])
         self.assertEqual(len(q), 1)
-        self.assertTrue(q[0]['text'].startswith('🗓️ Windrush line tomorrow: part closure\n\nMonday 30 November'))
+        self.assertTrue(q[0]['text'].startswith('🗓️ Windrush line tomorrow: part closure\n\nMonday, 30 November'))
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual(state['windrush'], [])
         self.assertEqual(self.run_ahead(state, [], [self.NIGHTLY]), [])                  # once a day
@@ -1970,8 +1970,10 @@ class TestTfL(unittest.TestCase):
                   'New Cross / New Cross Gate. Use MILDMAY LINE services between Highbury & Islington, Canonbury and '
                   'Dalston Kingsland. Replacement bus services operate.')
         item = self.run_line({'windrush': []}, dict(self.PART, reason=reason))[0]
-        self.assertTrue(item['text'].endswith('New Cross Gate.'))
-        self.assertIn('From 1 a.m. Saturday 5', item['text'])                    # "a.m." is not a sentence end
+        self.assertEqual(item['text'].split('\n\n')[1],                          # his wording, 4 December 2026
+                         'From 1 a.m. Saturday, 5 December and all day Sunday, 6 December, including Friday and '
+                         'Saturday night Overground, no service between Highbury & Islington and Battersea Park / '
+                         'Clapham Junction / New Cross / New Cross Gate.')      # "a.m." is not a sentence end
         self.assertEqual([r['text'] for r in item['replies']],
                          ['Use MILDMAY LINE services between Highbury & Islington, Canonbury and Dalston Kingsland. '
                           'Replacement bus services operate.'])

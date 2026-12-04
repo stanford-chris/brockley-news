@@ -2101,6 +2101,7 @@ def tfl_thread(head, body, tags, sep='\n\n'):
 # Road'), his call the same day; an apostrophe inside a name (King's) stays.
 _MONTH = r'(?:January|February|March|April|May|June|July|August|September|October|November|December)'
 _ROUTE = r'[A-Z]{0,2}\d{1,3}[A-Z]?'
+_WEEKDAY = r'(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)'
 TFL_BOILERPLATE_RE = re.compile(r'\s*Please [^.]*?\ballow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
 
 
@@ -2118,6 +2119,15 @@ def tfl_tidy(text, year=None):
     text = re.sub(rf'\b(\d{{1,2}} {_MONTH}) {year}\b', r'\1', text)
     text = TFL_BOILERPLATE_RE.sub('', text)
     text = re.sub(r"(?<!\w)['‘]([^'‘’]{2,60})['’](?!\w)", r'\1', text)   # 'Endwell Road': no quotes, his call
+    # Dates, his wording 4 December 2026: "Saturday 5 and all day Sunday 6
+    # December" reads "Saturday, 5 December and all day Sunday, 6 December",
+    # each day taking the next month named, and a weekday takes a comma.
+    def month(m):
+        later = re.search(_MONTH, text[m.end():])
+        return f'{m[1]} {m[2]} {later[0]}' if later else m[0]
+    text = re.sub(rf'\b({_WEEKDAY}) (\d{{1,2}})\b(?! {_MONTH})', month, text)
+    text = re.sub(rf'\b({_WEEKDAY}),? (\d{{1,2}} {_MONTH})', r'\1, \2', text)
+    text = re.sub(r'\bNight Overground\b', 'night Overground', text)    # his lower case, same day
     return text.strip()
 
 
