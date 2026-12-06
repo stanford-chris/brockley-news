@@ -2023,7 +2023,9 @@ def add_planning(state, queue, now, held, item_for=planning_item):
 # check records what is in force and posts nothing.
 TFL_CREDIT = 'Powered by TfL Open Data'
 WINDRUSH_API = 'https://api.tfl.gov.uk/Line/windrush/Status'
-WINDRUSH_LINK = 'https://tfl.gov.uk/tube-dlr-overground/status/'
+# The anchor opens Windrush's notice on the status page; it is the link TfL's
+# own Windrush route page uses. His call 6 December 2026.
+WINDRUSH_LINK = 'https://tfl.gov.uk/tube-dlr-overground/status/#line-raillo-windrush'
 ROADS_API = 'https://api.tfl.gov.uk/Road/all/Disruption'
 ROADS_LINK = 'https://tfl.gov.uk/traffic/status/'
 BROCKLEY_STATION = (51.4645, -0.0375)
