@@ -2075,18 +2075,26 @@ def fill(sentences, room):
     return text, sentences
 
 
-def tfl_thread(head, body, tags, sep='\n\n'):
+def tfl_thread(head, body, tags, sep='\n\n', mark=None, breaks=None):
     """(post text, replies): head and the tidied body, the overflow in replies
-    of whole sentences, each reply within POST_LIMIT."""
+    of whole sentences, each reply within POST_LIMIT, led by mark(text)'s
+    emoji when mark is given; a sentence matching breaks starts a new reply."""
     body = tfl_tidy(clock_times(body))
     limit = POST_LIMIT - len(' '.join('#' + t for t in tags)) - 2
     if len(head) + len(sep) + len(body) <= limit:
         return f'{head}{sep}{body}', []
     first, rest = fill(SENTENCE_END_RE.split(body), limit - len(head) - len(sep))
+    chunks = []
+    for s in rest:
+        if not chunks or (breaks and breaks.search(s)):
+            chunks.append([])
+        chunks[-1].append(s)
     replies = []
-    while rest:
-        text, rest = fill(rest, POST_LIMIT)
-        replies.append({'text': text})
+    for chunk in chunks:
+        while chunk:
+            text, chunk = fill(chunk, POST_LIMIT - (2 if mark else 0))
+            emoji = mark(text) if mark else ''
+            replies.append({'text': f'{emoji} {text}' if emoji else text})
     return f'{head}{sep}{first}', replies
 
 
@@ -2163,6 +2171,9 @@ def bus_place(reason):
 # introduces one, so years and route numbers are left alone; a time already
 # in house style ("4:00 p.m.") is left alone too.
 CLOCK_RE = re.compile(r'(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])(?!\s*[ap]\.m\.)')
+# "The 2232 and 2247 trains", "The 2338 train": a bare time named as a train,
+# missed by BARE_CLOCK_RE after "The", 6 December 2026.
+TRAIN_CLOCK_RE = re.compile(r'(?<=\b[Tt]he )([01]\d|2[0-3])([0-5]\d)\b(?=(?:\s+and\s+(?:[01]\d|2[0-3])[0-5]\d)?\s+trains?\b)')
 BARE_CLOCK_RE = re.compile(r'\b(after|before|from|until|till|by|at|between|and|to|-)(\s+)([01]\d|2[0-3])([0-5]\d)\b(?!\s*[ap]\.m\.)',
                            re.I)
 
@@ -2172,6 +2183,7 @@ def clock_times(text):
     def hm(h, m):
         return met_clock(datetime(2000, 1, 1, int(h), int(m)))
     out = CLOCK_RE.sub(lambda m: hm(m[1], m[2]), text)
+    out = TRAIN_CLOCK_RE.sub(lambda m: hm(m[1], m[2]), out)
     out = BARE_CLOCK_RE.sub(lambda m: f'{m[1]}{m[2]}{hm(m[3], m[4])}', out)
     return out.replace('.m..', '.m.')                     # a time ending the sentence
 
@@ -2301,6 +2313,51 @@ def add_windrush(state, queue, now, held, fetcher=fetch):
 # wording is then marked seen, so add_windrush stays quiet when it starts.
 WINDRUSH_AHEAD_HOUR = 9
 
+# The advance post's wording, his rewrite 6 December 2026 of "🗓️ Windrush line
+# tomorrow: part closure / Monday, 7 November, Tuesday, 8 November, Wednesday,
+# 9 November and Thursday, 10 November, after 11:30 p.m. each evening, no
+# service between...": "🗓️ Windrush line: Part closure / From Monday to
+# Thursday this week, after 11:30 p.m. each day, there will be no service
+# between...". A run of consecutive days becomes its weekdays alone, which
+# also drops TfL's dates (that notice said November for December).
+_AHEAD_DAY = rf'{_WEEKDAY} \d{{1,2}}(?: {_MONTH})?(?: \d{{4}})?'
+AHEAD_RUN_RE = re.compile(rf'^({_AHEAD_DAY}(?:,? (?:and )?{_AHEAD_DAY})+),\s*')
+_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+
+def windrush_ahead_body(reason):
+    """TfL's notice as the advance post words it: a run of consecutive days
+    as "From Monday to Thursday this week" ("On Saturday and Sunday this
+    week" for two), "each evening" as "each day", "there will be no service"."""
+    m = AHEAD_RUN_RE.match(reason)
+    if m:
+        days = [_WEEKDAYS.index(d) for d in re.findall(_WEEKDAY, m[1])]
+        if all(b == a + 1 for a, b in zip(days, days[1:])):          # consecutive, Monday to Sunday
+            first, last = _WEEKDAYS[days[0]], _WEEKDAYS[days[-1]]
+            span = f'On {first} and {last}' if len(days) == 2 else f'From {first} to {last}'
+            reason = f'{span} this week, {reason[m.end():]}'
+    reason = re.sub(r'\beach evening\b', 'each day', reason)
+    reason = re.sub(r',\s+no service between\b', ', there will be no service between', reason)
+    # The replies, his wording the same day: a break after "as follows:", a
+    # comma before "calling at", no "(Arr 01:27)", and a closing full stop.
+    reason = re.sub(r'\bwill run as follows:\s*', 'will run as follows:\n\n', reason)
+    reason = re.sub(r'(\b\d{4}|\d:\d\d)\s+calling at\b', r'\1, calling at', reason)
+    reason = re.sub(r'\s*\(Arr\.?[^)]*\)', '', reason)
+    return reason if not reason or reason.endswith(('.', '!', '?')) else reason + '.'
+
+
+def windrush_mark(text):
+    """The reply's emoji, his wording 6 December 2026: 🚌 when its first
+    sentence is about a bus, 🚆 a train, none otherwise."""
+    first = SENTENCE_END_RE.split(text)[0]
+    return '🚌' if re.search(r'\bbus(?:es)?\b', first, re.I) else '🚆' if re.search(r'\btrains?\b', first, re.I) else ''
+
+
+# Where the advance post's replies break, his wording 6 December 2026: each
+# replacement bus has its own reply, and so does a train that will not run.
+WINDRUSH_REPLY_BREAK_RE = re.compile(r'^(?:The|One|A)(?: return)? bus\b|\bwill not run\b')
+
+
 
 def windrush_on(day, fetcher):
     """{wording key: status} for Brockley-stretch notices in force on a London day, or None."""
@@ -2331,8 +2388,9 @@ def add_windrush_ahead(state, queue, now, held, fetcher=fetch):
         if wk in now_on or wk in seen:
             continue
         start = (st.get('validityPeriods') or [{}])[0].get('fromDate', '')
-        text, replies = tfl_thread(f"🗓️ Windrush line tomorrow: {st.get('statusSeverityDescription', 'disruption').lower()}",
-                                   windrush_reason(st) or 'See TfL for details.', SCHEDULED_TAGS)
+        text, replies = tfl_thread(f"🗓️ Windrush line: {st.get('statusSeverityDescription', 'disruption').capitalize()}",
+                                   windrush_ahead_body(windrush_reason(st)) or 'See TfL for details.', SCHEDULED_TAGS,
+                                   mark=windrush_mark, breaks=WINDRUSH_REPLY_BREAK_RE)
         item = {'kind': 'windrush', 'for': f"ahead:{st.get('statusSeverityDescription')}:{start}", 'key': None,
                 'ahead': True, 'seen': [wk], 'text': text, 'replies': replies,
                 'tags': SCHEDULED_TAGS, 'url': WINDRUSH_LINK,

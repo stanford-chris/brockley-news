@@ -1928,11 +1928,53 @@ class TestTfL(unittest.TestCase):
         state = {'windrush': []}
         q = self.run_ahead(state, [], [self.NIGHTLY, self.ELSEWHERE])
         self.assertEqual(len(q), 1)
-        self.assertTrue(q[0]['text'].startswith('🗓️ Windrush line tomorrow: part closure\n\nMonday, 30 November'))
+        self.assertTrue(q[0]['text'].startswith(
+            '🗓️ Windrush line: Part closure\n\nFrom Monday to Thursday this week, after 10:15 p.m. each day, '
+            'there will be no service between Sydenham and West Croydon.'))
         bp.mark_posted(state, q[0], NOW)
         self.assertEqual(state['windrush'], [])
         self.assertEqual(self.run_ahead(state, [], [self.NIGHTLY]), [])                  # once a day
         self.assertEqual(self.run_line(state, self.NIGHTLY), [])                         # quiet when it starts
+
+    def test_ahead_thread_in_his_wording(self):
+        # Posted 6 December 2026 as "Monday, 7 November, Tuesday, 8 November..."
+        # (TfL's own month slip), "The 2232 and...", "(Arr 01:27)"; his rewrite.
+        reason = ('WINDRUSH LINE: Monday 7, Tuesday 8, Wednesday 9 and Thursday 10 November, after 2330 each evening, '
+                  'no service between New Cross Gate and West Croydon / Crystal Palace. Rail replacement buses will '
+                  'run as follows: The bus for Crystal Palace will depart London Bridge at 2358 calling at New Cross '
+                  'Gate, Brockley, Honor Oak Park, Forest Hill, Sydenham, Crystal Palace, Gipsy Hill, West Norwood, '
+                  'Tulse Hill and Streatham Hill. The bus for East Croydon will depart London Bridge at 0035 calling '
+                  'at New Cross Gate, Brockley, Honor Oak Park, Forest Hill, Sydenham, Norwood Junction and East '
+                  'Croydon (Arr 01:27). One return bus from Crystal Palace departs at 2359, calling at all stations '
+                  'to London Bridge via New Cross Gate. Alternatively, use local buses or trams via any reasonable '
+                  'route. The 2232 and 2247 trains from Highbury & Islington to West Croydon will both divert to '
+                  'Crystal Palace. The 2338 train from Dalston Junction to New Cross Gate will not run')
+        q = self.run_ahead({'windrush': []}, [], [dict(self.NIGHTLY, reason=reason)])
+        self.assertEqual(bp.post_text(q[0]).build_text(),
+                         '🗓️ Windrush line: Part closure\n\nFrom Monday to Thursday this week, after 11:30 p.m. each '
+                         'day, there will be no service between New Cross Gate and West Croydon / Crystal Palace.'
+                         '\n\n#Brockley #Lewisham')
+        self.assertEqual([r['text'] for r in q[0]['replies']], [
+            '🚌 Rail replacement buses will run as follows:\n\nThe bus for Crystal Palace will depart London Bridge '
+            'at 11:58 p.m., calling at New Cross Gate, Brockley, Honor Oak Park, Forest Hill, Sydenham, Crystal '
+            'Palace, Gipsy Hill, West Norwood, Tulse Hill and Streatham Hill.',
+            '🚌 The bus for East Croydon will depart London Bridge at 12:35 a.m., calling at New Cross Gate, '
+            'Brockley, Honor Oak Park, Forest Hill, Sydenham, Norwood Junction and East Croydon.',
+            '🚌 One return bus from Crystal Palace departs at 11:59 p.m., calling at all stations to London Bridge '
+            'via New Cross Gate. Alternatively, use local buses or trams via any reasonable route.',
+            '🚆 The 10:32 p.m. and 10:47 p.m. trains from Highbury & Islington to West Croydon will both divert to '
+            'Crystal Palace.',
+            '🚆 The 11:38 p.m. train from Dalston Junction to New Cross Gate will not run.'])
+        self.assertTrue(all(len(r['text']) <= bp.POST_LIMIT for r in q[0]['replies']))
+
+    def test_ahead_days(self):
+        self.assertEqual(bp.windrush_ahead_body('Saturday 5 and Sunday 6 December, a reduced service operates.'),
+                         'On Saturday and Sunday this week, a reduced service operates.')
+        for s in ('Friday 11, Saturday 12, Sunday 13 and Monday 14 December, x.',     # runs into next week
+                  'Saturday 12 December, x.', 'Monday 7 and Wednesday 9 December, x.'):  # one day; not consecutive
+            self.assertEqual(bp.windrush_ahead_body(s), s)
+        self.assertEqual(bp.clock_times('The 2232 and 2247 trains; the 2338 train; in 2026 trains ran'),
+                         'The 10:32 p.m. and 10:47 p.m. trains; the 11:38 p.m. train; in 2026 trains ran')
 
     def test_ahead_waits_for_nine_and_skips_what_is_already_on(self):
         self.assertEqual(self.run_ahead({}, [], [self.NIGHTLY], at=datetime(2026, 11, 30, 8, 7, tzinfo=timezone.utc)), [])
