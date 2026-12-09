@@ -2241,6 +2241,8 @@ def windrush_live(st):
     body = windrush_reason(st) or 'See TfL for details.'
     body = re.sub(r'(^|[.!?]\s+)good service\b', r'\1There is good service', body, flags=re.I)
     body = re.sub(r'\bGOOD SERVICE\b', 'good service', body)
+    if not body.endswith(('.', '!', '?')):      # TfL sometimes drops it: 9 December 2026, his catch
+        body += '.'
     m = WINDRUSH_LEAD_RE.match(body)
     if m:
         verb = 'are' if m[1].lower().endswith('delays') else 'is'

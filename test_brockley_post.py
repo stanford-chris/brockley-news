@@ -1906,6 +1906,16 @@ class TestTfL(unittest.TestCase):
         self.assertEqual([i['text'] for i in self.run_line({'windrush': []}, self.DELAYS)],
                          ['🚆 Windrush line: There are minor delays due to an earlier signal failure.'])
 
+    def test_a_notice_without_a_full_stop_gets_one(self):
+        # 9 December 2026: TfL's notice ended "GOOD SERVICE on the rest of the line" with no full stop.
+        severe = {'statusSeverity': 6, 'statusSeverityDescription': 'Severe Delays',
+                  'reason': 'WINDRUSH LINE: Severe delays between Sydenham and West Croydon due to an earlier '
+                            'customer incident. GOOD SERVICE on the rest of the line',
+                  'validityPeriods': [{'fromDate': '2026-12-09T07:00:00Z'}]}
+        self.assertEqual([i['text'] for i in self.run_line({'windrush': []}, severe)],
+                         ['🚆 Windrush line: There are severe delays between Sydenham and West Croydon due to an '
+                          'earlier customer incident. There is good service on the rest of the line.'])
+
     def test_only_brockleys_stretch(self):
         self.assertEqual(self.run_line({'windrush': []}, self.ELSEWHERE), [])
         self.assertEqual(len(self.run_line({'windrush': []}, self.WHOLE)), 1)
