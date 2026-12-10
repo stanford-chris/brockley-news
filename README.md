@@ -14,7 +14,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Weather | Daily, 5:30 a.m. London | The day's forecast as a text post with emoji lines, no card |
 | Home sales | Monthly, from 9:00 London on the 1st | A drawn card of SE4 sales over three months against a year earlier |
 | Planning digest | Weekly, from 9:00 London on Mondays | SE4 planning applications new or decided since the last digest, as a thread: the first post and replies, each street linked to its application |
-| Windrush line | When a disruption starts, and when it clears | TfL's status text for the Overground line through Brockley |
+| Windrush line | The day before a planned closure, when a disruption starts, and when delays clear | TfL's status text for the Overground line through Brockley |
 | Bus disruptions | When one near Brockley appears | TfL's notice for routes 122, 171, 172, 343, 484, N171 and N343, when it names the area or a road they use nearby |
 | Southern trains | When a disruption on Brockley's route appears | National Rail's one-line summary of a Southern disruption naming a station between London Bridge and West Croydon |
 | Thames Water spills | When an overflow starts or stops discharging (off until registered) | Storm overflows on the Ravensbourne and the Quaggy |
@@ -69,11 +69,17 @@ From the [London Planning Datahub](https://planningdata.london.gov.uk) (its open
 
 ### Windrush line and road works
 
-From TfL's Unified API (no key). Each post ends "Powered by TfL Open Data", as TfL's open data licence asks. A Windrush line disruption posts once, when it first appears, keyed by its status and start time so TfL rewording the same closure does not post again. When every disruption the bot announced has cleared, one "good service" post follows. Road works come from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out. Both post TfL's own text, and a disruption held until morning is late, so they skip the first-week review and posting hours. The first check of each records what is in force and posts nothing.
+From TfL's Unified API (no key). TfL's open data licence asks for the statement "Powered by TfL Open Data": every TfL post carries it on its link card, not in the text (since 1 December 2026). The same goes for the bus and Southern posts below.
+
+**Windrush line:** a disruption posts once, when it first appears, if it names Brockley's stretch of the line, the whole line or no station (`windrush_here`). A notice already seen in the last seven days, by its wording or its start time, does not post again, and the nightly "Service Closed" never posts. When every disruption the bot announced has cleared, one "good service" post follows, but only after delays: a planned closure's notice already says when it ends. Planned closures are announced the day before they start, from 9:00 London. A notice too long for one post continues in replies.
+
+**Road works:** from TfL's main-road disruptions (`ROADS_KM`, `ROAD_QUIET`); minimal lane restrictions are left out.
+
+Both use TfL's own notices, tidied by rule and not by A.I. A disruption held until morning is late, so they skip the first-week review and posting hours. The first check of each records what is in force and posts nothing.
 
 ### Buses
 
-The routes with stops within 600 m of Brockley station (`BUS_ROUTES`), from TfL's status API. TfL's notice covers a route's whole length (on 29 November 2026 the 171 and 343 were diverted in Peckham), so a notice counts only when it names the area (`PLACES`) or a road the routes use near Brockley (`BUS_ROADS`, from their TfL stop names within 1.5 km, New Cross left out). One post per notice, naming the routes it affects, keyed on the notice's text; TfL rewording a notice posts it again. Nothing when it clears. TfL's words with its credit, so it skips the review and posting hours. The first check records what is in force and posts nothing.
+The routes with stops within 600 m of Brockley station (`BUS_ROUTES`), from TfL's status API. TfL's notice covers a route's whole length (on 29 November 2026 the 171 and 343 were diverted in Peckham), so a notice counts only when it names the area (`PLACES`) or a road the routes use near Brockley (`BUS_ROADS`, from their TfL stop names within 1.5 km, New Cross left out). One post per notice, naming the routes it affects, keyed on the notice's text; TfL rewording a notice posts it again. Nothing when it clears. TfL's words, so it skips the review and posting hours. The first check records what is in force and posts nothing.
 
 The notice is tidied for the post (the place moves to the heading, "Routes 484 and P4", "between 9 p.m. and 5 a.m.", "5 December", no "Please allow extra time"), and the link goes to TfL's status page for the first route named, which opens on that route's notice and map.
 
@@ -81,7 +87,7 @@ The link card's picture is a diversion map (`brockley_map.py`): the usual route 
 
 ### Southern trains
 
-Brockley is served by Southern as well as the Windrush line. TfL's API gives Southern's status for its whole network, and each disruption only as a link to a National Rail page; the bot reads that page's heading ("Disruption between Tonbridge and Sevenoaks expected until 09:00") and place (from `og:title`). A disruption posts when either, or the page's slug, names a station on Brockley's route (`SOUTHERN_STATIONS`: London Bridge to Norwood Junction and West Croydon), linked to the National Rail page and credited "National Rail Enquiries"; one elsewhere on Southern is remembered and never posted. Nothing is posted when it clears, since the summary says when it should end. Urgent, like the Windrush line. The first check records what is in force and posts nothing.
+Brockley is served by Southern as well as the Windrush line. TfL's API gives Southern's status for its whole network, and each disruption only as a link to a National Rail page; the bot reads that page's heading ("Disruption between Tonbridge and Sevenoaks expected until 09:00") and place (from `og:title`). A disruption posts when either, or the page's slug, names a station on Brockley's route (`SOUTHERN_STATIONS`: London Bridge to Norwood Junction and West Croydon), linked to the National Rail page, with "National Rail Enquiries" credited on the link card; one elsewhere on Southern is remembered and never posted. Nothing is posted when it clears, since the summary says when it should end. Urgent, like the Windrush line. The first check records what is in force and posts nothing.
 
 ### Thames Water storm overflows
 
