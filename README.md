@@ -2,7 +2,7 @@
 
 A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsky.social](https://bsky.app/profile/brockleybeat.bsky.social). It is a public service: it links to the outlets' own stories and is not affiliated with any of them.
 
-**Status (28 November 2026):** built and seeded, but held. The hourly job is unloaded and disabled, and nothing posts until it is switched on. Its first week after that is reviewed by hand (see [First-week review](#first-week-review)).
+**Status (10 December 2026):** live since 29 November 2026. The job runs hourly and posts by itself. News and food premises posts were reviewed by hand in its first week (see [First-week review](#first-week-review)).
 
 ## What it posts
 
@@ -131,13 +131,13 @@ Each posts at most once a week, through the first-week review and posting hours.
 
 ## First-week review
 
-Until midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`), nothing but a flood or weather warning, a TfL post or an air pollution alert goes out without approval:
+This ended at midnight London time going into 5 December 2026 (`REVIEW_UNTIL` in `brockley_review.py`). Until then, news posts and new food places and their ratings (`REVIEWED_KINDS`) went out only with approval; every other kind posted by itself. It worked like this:
 
-1. Each run drafts what it would post and mails every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
-2. The answer is given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejects those two and approves the rest, and `bb none` approves everything. The skill runs `brockley_post.py --decide`.
-3. Approved posts go out exactly as mailed, on the next run in posting hours.
+1. Each run drafted what it would post and mailed every undecided draft, drawn as it would look in the feed ("[brockley beat] review: N posts").
+2. The answer was given in Claude Code with the `bb` skill. Numbers REJECT: `bb 2, 4` rejected those two and approved the rest, and `bb none` approved everything. The skill runs `brockley_post.py --decide`.
+3. Approved posts went out exactly as mailed, on the next run in posting hours.
 
-A rejected story never comes back. A weather draft not approved on its own day is dropped. Only the bot itself can send a review mail: a test once sent one.
+A rejected story never comes back. A draft still undecided when the week ended stays held until decided. Only the bot itself can send a review mail: a test once sent one.
 
 ## Running it
 
