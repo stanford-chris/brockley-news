@@ -337,6 +337,33 @@ def uk_dots(text):
     return UK_RE.sub('U.K.', text)
 
 
+POUNDS_RE = re.compile(r'£(\d[\d,]*(?:\.\d+)?)((?:\s?[-–]\s?|\s+to\s+)£?\d[\d,]*(?:\.\d+)?)?'
+                       r'\s?(mln|mn|m|bn|b|tn|k)\b', re.I)
+POUND_UNITS = {'m': 'million', 'mn': 'million', 'mln': 'million',
+               'b': 'billion', 'bn': 'billion', 'tn': 'trillion'}
+
+
+def spell_pounds(text):
+    """'£64.5m' as '£64.5 million', his call 11 December 2026 (a Claude line
+    copied the outlet's "£64.5m"). '£60k' becomes '£60,000'."""
+    def thousands(m):
+        n = round(float(m.group(0).replace(',', '')) * 1000, 2)
+        return f'{int(n):,}' if n == int(n) else f'{n:,.2f}'
+
+    def repl(m):
+        unit = m.group(3).lower()
+        figures = m.group(1) + (m.group(2) or '')
+        if unit == 'k':
+            return '£' + re.sub(r'\d[\d,]*(?:\.\d+)?', thousands, figures)
+        return f'£{figures} {POUND_UNITS[unit]}'
+    return POUNDS_RE.sub(repl, text)
+
+
+def house(text):
+    """The rewrites every post, card title and card description gets."""
+    return spell_pounds(uk_dots(text))
+
+
 def strip_outlet(title, outlet):
     """'Headline - Ladywell Live' -> 'Headline': the outlet name some sites
     add to their page titles, which the card already shows as its link.
@@ -500,7 +527,7 @@ Rules:
 - The reader already sees the headline and the card description. Lead with a concrete detail that is in neither of them but is in the feed summary (a number, a place, a date, who is involved). If the feed summary adds nothing beyond them, write the most useful short sentence you can from the facts given, worded differently from both. Never copy a run of more than four words from the card description.
 - The line is read before the headline, so it must make sense on its own: name who or what it is about (the place, the council, the person, the event) even if the headline names them too. Repeating the subject is fine; repeating the card description's wording is not.
 - Clarity comes first. Write a plain sentence with one main point, the most important fact first. If avoiding the card's wording would make the sentence awkward or leave out the main point, state the main point plainly even if that repeats some of the card.
-- Style: no em dashes (use a colon), no Oxford comma, dates as "24 November", "percent" as one word, curly quotes.
+- Style: no em dashes (use a colon), no Oxford comma, dates as "24 November", "percent" as one word, amounts spelled out as "£64.5 million" (never "£64.5m"), curly quotes.
 
 Second task: the account has already posted the stories between <posted> tags (P1, P2 and so on). For each new story, decide whether it reports the same specific event or news as a posted story or as an earlier new story in the list: the same market on the same date, the same council decision, the same incident. Sharing a topic is not enough: two different stories about council housing are not the same. If it is the same, set "same_as" to that story's label ("P3" or "N1"); otherwise null. Still write its line.
 
@@ -518,7 +545,7 @@ def write_lines(items, recent=(), runner=subprocess.run):
     event: the Ladywell Christmas market came from two outlets on 28
     November 2026, under different links and headlines."""
     import tempfile
-    sources = [(tidy(it['title']), it['card'][1], summary_line(it.get('summary', ''), 600))
+    sources = [(house(tidy(it['title'])), it['card'][1], house(summary_line(it.get('summary', ''), 600)))
                for it in items]
     rows = [f'N{i}. Headline: {h}\n   Card description: {c}\n   Feed summary: {s}'
             for i, (h, c, s) in enumerate(sources, 1)]
@@ -781,7 +808,7 @@ def opening_url(fhrsid):
 
 
 def fit(text, limit=POST_LIMIT - TAG_LIMIT):
-    text = uk_dots(text)
+    text = house(text)
     return text if len(text) <= limit else text[: limit - 1].rstrip() + '…'
 
 
@@ -1054,7 +1081,7 @@ KEYED_KINDS = ('weather', 'property', 'repost', 'flood', 'metwarning', 'planning
 
 def card_fields(item, fetcher=fetch):
     title, description, image = _card_fields(item, fetcher)
-    return uk_dots(title), uk_dots(description), image
+    return house(title), house(description), image
 
 
 def _card_fields(item, fetcher=fetch):
@@ -1228,8 +1255,8 @@ def post_text(item):
     # tags (and any via/coverage line), his call 30 November 2026: the old
     # "Lewisham · Eastlondonlines" label only repeated the card. item['text']
     # keeps the label for logs and the review mail's list.
-    text = uk_dots('' if item.get('kind') == 'news' and not item.get('ai') else item['text'])
-    linked_text(tb, text, [(uk_dots(w), u) for w, u in item.get('links', [])])
+    text = house('' if item.get('kind') == 'news' and not item.get('ai') else item['text'])
+    linked_text(tb, text, [(house(w), u) for w, u in item.get('links', [])])
     sep = '\n' if text else ''
     if item.get('coverage'):
         outlet, link = item['coverage']

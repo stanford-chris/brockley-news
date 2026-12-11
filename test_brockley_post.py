@@ -252,6 +252,28 @@ class TestTidy(unittest.TestCase):
         with mock.patch.object(bp, '_words', WORDS | {'first', 'across', 'the'}):
             self.assertEqual(bp.card_fields(card, lambda url: page)[:2], ('U.K. first', 'Across the U.K.'))
 
+    def test_pounds_spelled_out(self):
+        for raw, want in (
+                ('£64.5m between 2027 and 2031', '£64.5 million between 2027 and 2031'),
+                ('almost £17m.', 'almost £17 million.'), ('£2bn and £1.2BN', '£2 billion and £1.2 billion'),
+                ('£5 m, £3mn', '£5 million, £3 million'), ('up to £60k', 'up to £60,000'),
+                ('£1.5k', '£1,500'), ('£5m-£10m', '£5 million-£10 million'),
+                ('£5-10m', '£5-10 million'), ('£20k to £30k', '£20,000 to £30,000'),
+                ('£20-30k', '£20,000-30,000')):
+            self.assertEqual(bp.spell_pounds(raw), want)
+        for same in ('£64.5 million', '£60,000 per flat', '£5 more', '£1 a pop', '£5 billion',
+                     'a 5m wall', '£20 between 2 men', 'from £5 to 10 men', '£500'):
+            self.assertEqual(bp.spell_pounds(same), same)
+        self.assertEqual(bp.fit('A £17m cut'), 'A £17 million cut')
+        # A draft held before the change still posts spelled out.
+        item = {'kind': 'news', 'ai': True, 'text': 'The plan needs £64.5m.', 'tags': ['Lewisham']}
+        self.assertTrue(bp.post_text(item).build_text().startswith('The plan needs £64.5 million.'))
+        page = ('<meta property="og:title" content="A £17m cut">'
+                '<meta property="og:description" content="Against £20.9m.">')
+        card = {'kind': 'news', 'url': 'https://x', 'title': 'A £17m cut', 'outlet': 'Ladywell Live'}
+        self.assertEqual(bp.card_fields(card, lambda url: page)[:2],
+                         ('A £17 million cut', 'Against £20.9 million.'))
+
     def test_typo_place_still_labels_and_keys_untouched(self):
         _, state = bp.plan(None, [], None, NOW)
         s = make_story("Brockly's show", 'https://l.co.uk/t')

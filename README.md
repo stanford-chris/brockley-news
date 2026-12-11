@@ -51,7 +51,7 @@ Each news post:
 
 - carries a sentence by Claude telling the reader something the headline does not, marked "A.I. summary";
 - uses only that story's own text, and a line with a number, weekday or month missing from that text is dropped (`untraced_facts`). Any line that fails falls back to a "Place · Outlet" label;
-- has obvious typos in local names, months and days fixed, and straight quotes curled;
+- has obvious typos in local names, months and days fixed, straight quotes curled and amounts spelled out (£64.5 million, not £64.5m);
 - tags the outlet's own Bluesky account where one is confirmed (`OUTLET_ACCOUNTS`: Salamander News and Greenwich Wire);
 - is skipped if another outlet's version of the same story was posted in the last two weeks.
 
