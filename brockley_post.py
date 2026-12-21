@@ -2165,6 +2165,7 @@ def tfl_tidy(text, year=None):
     text = re.sub(rf'\b({_WEEKDAY}) (\d{{1,2}})\b(?! {_MONTH})', month, text)
     text = re.sub(rf'\b({_WEEKDAY}),? (\d{{1,2}} {_MONTH})', r'\1, \2', text)
     text = re.sub(r'\bNight Overground\b', 'night Overground', text)    # his lower case, same day
+    text = re.sub(r'(?<=[A-Za-z,] )Buses\b', 'buses', text)              # "London buses", his call 21 December 2026
     return text.strip()
 
 

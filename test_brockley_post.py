@@ -2788,6 +2788,8 @@ class TestBuses(unittest.TestCase):
     def test_tidy_leaves_other_years_and_plain_text(self):
         self.assertEqual(bp.tfl_tidy('until 3 January 2027, 9 p.m. - 5 a.m.', year=2026),
                          'until 3 January 2027, 9 p.m. to 5 a.m.')
+        self.assertEqual(bp.tfl_tidy('London Buses are accepting tickets. Buses are diverted.', year=2026),
+                         'London buses are accepting tickets. Buses are diverted.')
         self.assertEqual(bp.tfl_tidy('ROUTE 484 is on diversion', year=2026), 'Route 484 is on diversion')
         self.assertEqual(bp.tfl_tidy('Missed both ways. Please check with the driver, plan ahead and allow extra '
                                      'time for your journey.', year=2026), 'Missed both ways.')
