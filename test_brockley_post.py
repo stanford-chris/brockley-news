@@ -1773,7 +1773,8 @@ class TestPlanning(unittest.TestCase):
         for r in it['replies']:
             self.assertLessEqual(len(r['text']), bp.POST_LIMIT)
         posts = [it] + it['replies']
-        self.assertEqual(sum(p['text'].count('🆕') for p in posts), 10)          # every one, once
+        self.assertEqual(sum(p['text'].count('🆕') for p in posts), 1)           # the group's first line only
+        self.assertEqual(sum(p['text'].count('Long Street Name Road:') for p in posts), 10)  # every one, once
         self.assertEqual(sum(len(p['links']) for p in posts), 10)
         self.assertTrue(it['replies'][-1]['text'].endswith('From the London Planning Datahub.'))
         self.assertNotIn('url', it)                                             # no link card
@@ -1802,6 +1803,22 @@ class TestPlanning(unittest.TestCase):
                          ('at://did:x/app.bsky.feed.post/0', 'at://did:x/app.bsky.feed.post/1'))
         self.assertEqual(len(c.sent), 3)            # the failed reply stops the thread, nothing raised
 
+    def test_long_description_runs_on_in_full(self):
+        desc = 'Alterations, ' + ', '.join(f'repair of part {n} of the roof' for n in range(40))
+        it = bp.planning_item(self.MONDAY, {}, self.feed(planning_hit(
+            'L-9', '1 LONG ROAD, LONDON, SE4 1AA', desc, '25/11/2026')))
+        texts = [it['text']] + [r['text'] for r in it['replies']]
+        self.assertTrue(all(len(x) <= bp.POST_LIMIT for x in texts))
+        self.assertNotIn('…', ''.join(texts))
+        self.assertIn('repair of part 39 of the roof', ' '.join(texts))
+
+    def test_one_emoji_per_group(self):
+        hits = [planning_hit(f'L-{n}', f'{n} A ROAD, LONDON, SE4 1AA', 'Rear extension', '07/08/2026', '26/11/2026', d)
+                for n, d in enumerate(['Approved', 'Refused', 'Approved', 'Refused'])]
+        it = bp.planning_item(self.MONDAY, {'planning_new': [], 'planning_decided': []}, self.feed(*hits))
+        text = '\n'.join([it['text']] + [r['text'] for r in it['replies']])
+        self.assertEqual((text.count('❌'), text.count('✅')), (1, 1))
+
     def test_only_mondays_from_nine(self):
         called = []
         for when in (self.MONDAY - timedelta(days=1), self.MONDAY.replace(hour=7)):   # Sunday; Monday 7:30 London
@@ -1827,6 +1844,10 @@ class TestPlanning(unittest.TestCase):
         self.assertEqual(bp.short_what('Construction of a Two Storey side and single storey rear extension '
                                        'at 4 Avignon Road', '4 Avignon Road'),
                          'two-storey side and single-storey rear extension')
+        self.assertEqual(bp.short_what('Rear extension at 46 Brockley Grove, SE4 and three rooflights.',
+                                       '46 Brockley Grove'), 'rear extension and three rooflights')
+        self.assertEqual(bp.short_what('New cladding,new units at 234A - 245 Lewisham Way SE4. (Please note the type '
+                                       'has changed)', 'Lewisham Way'), 'new cladding, new units')
         self.assertEqual(bp.short_address('RETAIL UNIT, 16 COULGATE STREET, LONDON, SE4 '), 'Retail Unit, 16 Coulgate Street')
 
     def test_each_street_links_to_its_application(self):

@@ -1905,8 +1905,9 @@ def type_what(kind):
     return ''
 
 
-def short_what(desc, address, limit=50):
-    """The council's description cut to what is being done: 'Schedule 1
+def short_what(desc, address):
+    """The council's description of what is being done, in full (his call 21
+    December 2026: never an ellipsis, thread instead): 'Schedule 1
     application for the construction of a single storey rear extension at 82
     Merritt Road, SE4.' -> 'single-storey rear extension'."""
     d = ' '.join(desc.split())
@@ -1921,13 +1922,14 @@ def short_what(desc, address, limit=50):
     if num:
         m = re.search(rf'\s(?:(?:at|of|to|on)\s+)(?:the\s+[\w ]{{0,30}}?\s+of\s+)?(?:Flat\s+\w+,?\s+)?'
                       rf'{num.group(1)}[A-Za-z]?\b', d, re.I)
-        if m:
-            d = d[:m.start()]
-    d = re.split(r',\s+together with|;|\s+together with\s+|,\s+and\s+', d, maxsplit=1)[0].strip(' ,.')
-    if len(d) > limit and ', ' in d[:limit]:
-        d = d[:limit].rsplit(', ', 1)[0]
-    if len(d) > limit:
-        d = re.sub(r'(?:\s+(?:and|of|the|to|with|a|an|in|on|for))+$', '', d[:limit].rsplit(' ', 1)[0].rstrip(' ,')) + '…'
+        if m:     # drop the address, keep any work described after it
+            end = re.compile(r'[^.;]{0,45}?\bSE4(?:\s*\d[A-Z]{2})?\b').match(d, m.end())
+            d = d[:m.start()] + (d[end.end():] if end else '')
+    # the council's own filing note, an address left at the end, a missing space
+    d = re.sub(r'\s*\(please note[^)]*\)', '', d, flags=re.I).strip(' .')
+    d = re.sub(r'\s+at\s+(?:(?!\s+at\s)[^;]){0,80}?\bSE4(?:\s*\d[A-Z]{2})?$', '', d)
+    d = re.sub(r',(?=[A-Za-z])', ', ', d)
+    d = d.strip(' ,.;')
     # A storey count before a noun is hyphenated, his house style 30 November
     # 2026: "single-storey rear extension" (the council writes both ways).
     d = re.sub(r'\b(single|one|two|three|four|double)\s+storey\b', r'\1-storey', d, flags=re.I)
@@ -1949,13 +1951,28 @@ def planning_street(address):
     return re.sub(r'^\d[\w-]*\s+', '', last) or address
 
 
-def planning_line(r, decided):
+def planning_line(r, decided, first):
+    """One application. Only a group's first line (New, Refused, Approved)
+    carries the emoji, his call 21 December 2026."""
     street = planning_street(r['address'])
     if decided:
-        mark = {'approved': '✅ Approved', 'refused': '❌ Refused'}.get(r['decision'].lower(),
-                                                                       f"📋 {r['decision'] or 'Decided'}")
-        return f"{mark}: {street}, {r['what']}"
-    return f"🆕 {street}: {r['what']}"
+        word = {'approved': 'Approved', 'refused': 'Refused'}.get(r['decision'].lower(), r['decision'] or 'Decided')
+        mark = {'Approved': '✅ ', 'Refused': '❌ '}.get(word, '📋 ') if first else ''
+        return f"{mark}{word}: {street}, {r['what']}"
+    return f"{'🆕 ' if first else ''}{street}: {r['what']}"
+
+
+def split_line(line, room):
+    """A line longer than a whole post, cut at a comma or else a word, with
+    nothing added: it just carries on in the next post."""
+    parts = []
+    while len(line) > room:
+        i = line.rfind(', ', room // 2, room)
+        i = i + 1 if i > 0 else line.rfind(' ', 0, room + 1)
+        i = i if i > 0 else room
+        parts.append(line[:i].rstrip())
+        line = line[i:].lstrip()
+    return parts + [line]
 
 
 def planning_item(now, state, fetcher=planning_fetch):
@@ -1977,7 +1994,8 @@ def planning_item(now, state, fetcher=planning_fetch):
     seen_new, seen_decided = set(state['planning_new']), set(state['planning_decided'])
     decided = [r for r in records if r['decided'] and r['id'] not in seen_decided]
     new = [r for r in records if r['valid'] and r['id'] not in seen_new and r['id'] not in {d['id'] for d in decided}]
-    decided.sort(key=lambda r: (r['decision'].lower() != 'refused', r['decided']))
+    decided.sort(key=lambda r: ({'refused': 0, 'approved': 1}.get(r['decision'].lower(), 2),
+                                r['decision'].lower(), r['decided']))
     new.sort(key=lambda r: r['valid'])
     if not new and not decided:
         return {'empty': key}
@@ -1986,7 +2004,9 @@ def planning_item(now, state, fetcher=planning_fetch):
     head = (f'🏗️ SE4 planning, {label}: {len(new)} new application{"s" if len(new) != 1 else ""}'
             f', {len(decided)} decided' + (f' ({split})' if decided else '') + '.')
     # New applications first, his call 30 November 2026: they are still open to comment.
-    lines = [planning_line(r, False) for r in new] + [planning_line(r, True) for r in decided]
+    lines = [planning_line(r, False, i == 0) for i, r in enumerate(new)]
+    lines += [planning_line(r, True, i == 0 or r['decision'].lower() != decided[i - 1]['decision'].lower())
+              for i, r in enumerate(decided)]
     # Threaded, his call 30 November 2026: the first post carries the headline
     # and what fits beside the tags, replies (no tags) the rest, so every
     # application is in the feed and linked. No link card: it could only lead
@@ -1996,13 +2016,17 @@ def planning_item(now, state, fetcher=planning_fetch):
     for r, line in zip(recs, lines):
         room = (POST_LIMIT - TAG_LIMIT - len(PLANNING_MORE)) if len(posts) == 1 else POST_LIMIT
         joined = cur + ('\n\n' if cur == head else '\n') + line if cur else line
+        more = []
         if len(joined) > room:
             posts.append(['', []])
-            joined = line
+            joined, *more = split_line(line, POST_LIMIT)
         cur = joined
         posts[-1][0] = cur
         if r['url'] != PLANNING_LINK:
             posts[-1][1].append([planning_street(r['address']), r['url']])
+        for part in more:
+            posts.append([part, []])
+            cur = part
     if len(posts) > 1:
         posts[0][0] += PLANNING_MORE
     last = posts[-1]
