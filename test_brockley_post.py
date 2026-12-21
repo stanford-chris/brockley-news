@@ -1866,7 +1866,8 @@ class TestPlanning(unittest.TestCase):
         for address, want in [('12 Darfield Road', 'Darfield Road'), ('85A Foxberry Road', 'Foxberry Road'),
                               ('Lower Flat, 28 Vesta Road', 'Vesta Road'), ('240-242 Brockley Road', 'Brockley Road'),
                               ('Flat 15, Leigh Court, 213 Lewisham Way', 'Lewisham Way'),
-                              ('Craig Court, Wickham Road', 'Wickham Road'), ('St Asaph Road', 'St Asaph Road')]:
+                              ('Craig Court, Wickham Road', 'Wickham Road'), ('St Asaph Road', 'St Asaph Road'),
+                              ('1 And A Half Wickham Road', 'Wickham Road')]:
             self.assertEqual(bp.planning_street(address), want)
 
     def test_card_review_id(self):

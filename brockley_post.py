@@ -1948,7 +1948,7 @@ def planning_street(address):
     house: 'Lower Flat, 28 Vesta Road' -> 'Vesta Road', '240-242 Brockley Road'
     -> 'Brockley Road'. The last comma part, any leading house number dropped."""
     last = address.rsplit(',', 1)[-1].strip()
-    return re.sub(r'^\d[\w-]*\s+', '', last) or address
+    return re.sub(r'^\d[\w-]*(?:\s+and\s+a\s+half)?\s+', '', last, flags=re.I) or address
 
 
 def planning_line(r, decided, first):
