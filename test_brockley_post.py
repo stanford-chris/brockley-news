@@ -1560,8 +1560,13 @@ class TestFloods(unittest.TestCase):
     def test_lifted_posts_only_if_announced(self):
         self.assertEqual(self.run_floods({'floods': {}}, self.warning(level=4)), [])
         q = self.run_floods({'floods': {'064FWF43Lewisham': 3}}, self.warning(level=4))
-        self.assertEqual(q[0]['text'], '✅ Flood warning no longer in force: Ravensbourne at Lewisham and Ladywell'
+        self.assertEqual(q[0]['text'], '✅ Flood alert no longer in force: Ravensbourne at Lewisham and Ladywell'
                                        '\n\nThe Environment Agency has lifted it.')      # no time
+
+    def test_lifted_names_the_level_announced(self):
+        for was, name in ((1, 'Severe flood warning'), (2, 'Flood warning'), (3, 'Flood alert')):
+            q = self.run_floods({'floods': {'064FWF43Lewisham': was}}, self.warning(level=4))
+            self.assertTrue(q[0]['text'].startswith(f'✅ {name} no longer in force: '), q[0]['text'])
 
     def test_times_without_a_zone_are_london(self):
         self.assertEqual(bp.london_when('2026-12-20T08:49:00'), '20 December, 8:49 a.m.')

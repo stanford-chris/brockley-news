@@ -1772,9 +1772,14 @@ def london_when(iso):
     return f'{d.day} {d:%B}, {clock(d.strftime("%Y-%m-%dT%H:%M"))}'
 
 
-def flood_item(w):
+def flood_item(w, was=None):
+    """The post for one warning. `was` is the level last announced: an all-clear
+    names it ("Flood alert no longer in force"), his call 22 December 2026,
+    where the EA calls anything lifted a warning."""
     area, level = w['floodAreaID'], w['severityLevel']
     name, meaning = FLOOD_LEVELS[level]
+    if level == 4 and was in (1, 2, 3):
+        name = f'✅ {FLOOD_LEVELS[was][0].split(" ", 1)[1]} no longer in force'
     where, tags = FLOOD_AREAS[area]
     # No time on an all-clear, his call 22 December 2026: it is about now.
     when = '' if level == 4 else london_when(w.get('timeSeverityChanged') or w.get('timeRaised') or '')
@@ -1808,7 +1813,7 @@ def add_floods(state, queue, now, held, fetcher=fetch):
             continue
         if level == 4 and area not in posted:     # lifted before we ever announced it
             continue
-        item = flood_item(w)
+        item = flood_item(w, posted.get(area))
         if f'flood:{item["for"]}' not in held:
             queue.insert(0, item)                 # ahead of the news
 
