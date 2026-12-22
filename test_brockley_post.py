@@ -1522,7 +1522,7 @@ class TestAir(unittest.TestCase):
 
 
 class TestFloods(unittest.TestCase):
-    def warning(self, area='064FWF43Lewisham', level=3, when='2026-11-30T15:15:00Z'):
+    def warning(self, area='064FWF43Lewisham', level=3, when='2026-11-30T15:15:00'):     # the feed gives no zone
         return {'floodAreaID': area, 'severityLevel': level, 'timeSeverityChanged': when,
                 'description': 'Ravensbourne at Lewisham, Including Ladywell, London Borough of Lewisham'}
 
@@ -1560,7 +1560,13 @@ class TestFloods(unittest.TestCase):
     def test_lifted_posts_only_if_announced(self):
         self.assertEqual(self.run_floods({'floods': {}}, self.warning(level=4)), [])
         q = self.run_floods({'floods': {'064FWF43Lewisham': 3}}, self.warning(level=4))
-        self.assertTrue(q[0]['text'].startswith('✅ Flood warning no longer in force:'))
+        self.assertEqual(q[0]['text'], '✅ Flood warning no longer in force: Ravensbourne at Lewisham and Ladywell'
+                                       '\n\nThe Environment Agency has lifted it.')      # no time
+
+    def test_times_without_a_zone_are_london(self):
+        self.assertEqual(bp.london_when('2026-12-20T08:49:00'), '20 December, 8:49 a.m.')
+        self.assertEqual(bp.london_when('2026-07-20T08:49:00'), '20 July, 8:49 a.m.')
+        self.assertEqual(bp.london_when('2026-07-20T08:49:00Z'), '20 July, 9:49 a.m.')
 
     def test_gone_from_feed_is_forgotten(self):
         state = {'floods': {'064FWF43Lewisham': 4}}
@@ -1577,7 +1583,7 @@ class TestFloods(unittest.TestCase):
         it = bp.flood_item(self.warning())
         self.assertEqual(bp.card_fields(it)[0], 'Ravensbourne at Lewisham and Ladywell: flood information')
         self.assertIsNone(bp.card_image(it, ''))
-        self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00Z')
+        self.assertEqual(rv.item_id(it), 'flood:064FWF43Lewisham:3:2026-11-30T15:15:00')
 
 
 MET_FEED_XML = ('<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">'

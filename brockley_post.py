@@ -1759,11 +1759,16 @@ FLOOD_LEVELS = {                 # severityLevel: (emoji and name, what it means
 
 
 def london_when(iso):
-    """'2026-11-28T15:15:00Z' -> '28 November, 3:15 p.m.' in London time, or ''."""
+    """'2026-11-28T15:15:00Z' -> '28 November, 3:15 p.m.' in London time, or ''.
+    A time with no zone is already London time: the flood feed's are (archived
+    British-summer copies from 2017 to 2019 hold times later than the capture's
+    own UTC time). Left bare, astimezone() would read it as this Mac's zone,
+    which put the posts of 20 December 2026 nine hours out."""
     try:
-        d = datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(LONDON)
+        d = datetime.fromisoformat(iso.replace('Z', '+00:00'))
     except (AttributeError, ValueError):
         return ''
+    d = d.astimezone(LONDON) if d.tzinfo else d.replace(tzinfo=LONDON)
     return f'{d.day} {d:%B}, {clock(d.strftime("%Y-%m-%dT%H:%M"))}'
 
 
@@ -1771,7 +1776,8 @@ def flood_item(w):
     area, level = w['floodAreaID'], w['severityLevel']
     name, meaning = FLOOD_LEVELS[level]
     where, tags = FLOOD_AREAS[area]
-    when = london_when(w.get('timeSeverityChanged') or w.get('timeRaised') or '')
+    # No time on an all-clear, his call 22 December 2026: it is about now.
+    when = '' if level == 4 else london_when(w.get('timeSeverityChanged') or w.get('timeRaised') or '')
     text = f'{name}: {where}\n\n{meaning}' + (f'\n\n{when}' if when else '')
     return {'kind': 'flood', 'for': f'{area}:{level}:{w.get("timeSeverityChanged", "")}', 'area': area,
             'level': level, 'text': fit(text), 'tags': tags, 'url': FLOOD_PAGE + area,
