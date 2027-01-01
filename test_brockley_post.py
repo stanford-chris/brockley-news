@@ -2561,6 +2561,12 @@ class TestGeograph(unittest.TestCase):
         self.assertEqual(item['tags'], ['Brockley', 'history'])
         self.assertEqual(item['card'][2], 'https://t0.geograph.org.uk/stamped/1.jpg')
 
+    def test_newest_and_earliest_take_turns(self):
+        pages = {f'https://www.geograph.org.uk/photo/{i}': geo_page() for i in (100, 200)}
+        for done, want in (([], 100), ([1], 200), ([1, 2], 100), ([1, 2, 3], 200), ([1, 2, 200], 100)):
+            item = bp.geograph_item({'geograph_done': done}, 'k', NOW, fetcher=self.fetcher(pages), sleep=lambda s: None)
+            self.assertEqual(item['pick'], want, done)
+
     def test_other_licence_and_posted_skipped(self):
         pages = {'https://www.geograph.org.uk/photo/100': geo_page(licence='http://creativecommons.org/licenses/by-nc/2.0/'),
                  'https://www.geograph.org.uk/photo/200': geo_page()}

@@ -3589,7 +3589,8 @@ def inaturalist_item(state, key, now, fetcher=fetch):
 
 
 # Geograph: one photograph a week of the area within 1.5 km of Brockley
-# station, the earliest submitted not yet posted (mostly 2008 to 2015). The
+# station not yet posted, the newest submitted one week and the earliest the
+# next, his call 1 January 2027 (earliest first had reached only 2001). The
 # syndicator gives 15 photos per query and ignores paging, so the pool is the
 # nine 1 km grid squares around the station, about 100 photos. Each photo's
 # own page is read for its picture, its date taken and its licence, which
@@ -3657,7 +3658,8 @@ def geograph_item(state, key, now, fetcher=fetch, sleep=time.sleep):
     if not pool:
         return None
     done = set(state.get('geograph_done', []))
-    for pid in sorted(i for i in pool if i not in done):
+    newest = len(done) % 2 == 1                 # five had gone when this began: the sixth is a new one
+    for pid in sorted((i for i in pool if i not in done), reverse=newest):
         photo = pool[pid]
         page = fetcher(photo['url'], binary=True)       # ISO-8859-1, per its header
         image, licence, taken = geograph_page(page.decode('latin-1') if isinstance(page, bytes) else page)

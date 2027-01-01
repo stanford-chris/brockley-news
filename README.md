@@ -24,7 +24,7 @@ A Bluesky bot posting local news for Brockley, London SE4, as [@brockleybeat.bsk
 | Transpontine reposts | As they appear | Plain reposts of Transpontine's posts that name the Brockley area |
 | Southeastern reposts | As they appear | Plain reposts of Southeastern's posts that name Ladywell, St Johns, New Cross or Lewisham |
 | Friends of Honor Oak reposts | As they appear | Plain reposts of every Friends of Honor Oak post |
-| Geograph photo | Weekly, from 10:00 London on Wednesdays | An older photograph of the area from Geograph, credited |
+| Geograph photo | Weekly, from 10:00 London on Wednesdays | A photograph of the area from Geograph, recent and old in turn, credited |
 | FixMyStreet count | Weekly, from 10:00 London on Saturdays | How many problems were reported in the four SE4 wards, by kind and ward |
 | iNaturalist sighting | Weekly, from 10:00 London on Sundays | One wildlife or plant observation from within 1.5 km of Brockley station, with its photo |
 | Animal rescues | Checked daily from 10:00 London; about one a month | London Fire Brigade animal rescues in Brockley, Crofton Park, Ladywell and Telegraph Hill wards, with ward, date and the crew's description |
@@ -126,7 +126,7 @@ From [London Air](https://www.londonair.org.uk)'s hourly index for its Honor Oak
 
 Each posts at most once a week, through the first-week review and posting hours. A week with nothing to post is skipped.
 
-- **Geograph** (Wednesdays): the earliest-submitted photo not yet posted from within 1.5 km of Brockley station, from Geograph's syndicator for the nine 1 km grid squares around it (about 100 photos, mostly 2003 to 2015). Each photo's page is read for the picture, the date taken and the licence, which must be CC BY-SA. Credited "Photo © name, CC BY-SA 2.0, via Geograph".
+- **Geograph** (Wednesdays): the newest-submitted photo not yet posted one week and the earliest the next, from within 1.5 km of Brockley station, from Geograph's syndicator for the nine 1 km grid squares around it (about 100 photos, 1998 to 2026). Each photo's page is read for the picture, the date taken and the licence, which must be CC BY-SA. Credited "Photo © name, CC BY-SA 2.0, via Geograph".
 - **FixMyStreet** (Saturdays): a count of the problems reported since the last post in the Brockley, Crofton Park, Ladywell and Telegraph Hill wards, by kind and by ward, from FixMyStreet's per-ward RSS. Reports are counted, never quoted. The feeds are read once a day, three seconds apart, as FixMyStreet's robots.txt asks.
 - **iNaturalist** (Sundays): the most-faved research-grade observation of the last seven days within 1.5 km of Brockley station whose photo is CC BY or CC0, skipping species already posted and observations with hidden locations. Credited with iNaturalist's own attribution line.
 
