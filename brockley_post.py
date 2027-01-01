@@ -3670,7 +3670,7 @@ def geograph_item(state, key, now, fetcher=fetch, sleep=time.sleep):
         place = where_is(photo['lat'], photo['lon'], fetcher) if 'lat' in photo else ''
         text = (f'📷 {photo["title"]}{when}' + (f'\n📍 {place}' if place else '')
                 + f'\n\nPhoto © {photo["by"]}, CC BY-SA {version}, via Geograph')
-        return {'kind': 'geograph', 'for': key, 'pick': pid, 'text': fit(text), 'tags': ['Brockley', 'history'],
+        return {'kind': 'geograph', 'for': key, 'pick': pid, 'text': fit(text), 'tags': ['Brockley'],
                 'url': photo['url'],
                 'card': (photo['title'], f'Photographed {taken or "for Geograph"} by {photo["by"]}. '
                          f'Licensed CC BY-SA {version}.', image)}

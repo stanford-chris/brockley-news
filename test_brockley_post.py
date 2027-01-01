@@ -2558,7 +2558,7 @@ class TestGeograph(unittest.TestCase):
         self.assertEqual(item['pick'], 200)            # 100 has no picture; 50 is too far
         self.assertEqual(item['text'], '📷 Brockley station, 11 March 2011\n📍 SE4, Brockley ward'
                                        '\n\nPhoto © Derek Harper, CC BY-SA 2.0, via Geograph')
-        self.assertEqual(item['tags'], ['Brockley', 'history'])
+        self.assertEqual(item['tags'], ['Brockley'])
         self.assertEqual(item['card'][2], 'https://t0.geograph.org.uk/stamped/1.jpg')
 
     def test_newest_and_earliest_take_turns(self):
