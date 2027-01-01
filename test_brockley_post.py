@@ -1888,6 +1888,14 @@ class TestPlanning(unittest.TestCase):
 
 
 class TestTfL(unittest.TestCase):
+    def setUp(self):
+        # These notices date from late 2026: tidy them as read then, or the
+        # expected text gains years from 1 January 2027.
+        real = bp.tfl_tidy
+        patcher = mock.patch.object(bp, 'tfl_tidy', lambda text, year=2026: real(text, year))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def line(self, *statuses):
         import json
         return lambda url: json.dumps([{'lineStatuses': list(statuses)}])
@@ -2736,6 +2744,14 @@ LOCAL = 'BROCKLEY ROAD: Routes 171 and 172 are diverted due to roadworks at Broc
 
 
 class TestBuses(unittest.TestCase):
+    def setUp(self):
+        # These notices date from late 2026: tidy them as read then, or the
+        # expected text gains years from 1 January 2027.
+        real = bp.tfl_tidy
+        patcher = mock.patch.object(bp, 'tfl_tidy', lambda text, year=2026: real(text, year))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def run_b(self, state, status):
         queue = []
         bp.add_buses(state, queue, NOW, set(), fetcher=lambda url, headers=(): status)
@@ -2795,6 +2811,24 @@ class TestBuses(unittest.TestCase):
                                        '5 p.m. on 16 December due to carriageway resurfacing works. Buses are '
                                        'diverted via Shardeloes Road and Vesta Road, missing the stops Endwell '
                                        'Road and Sprules Road.')
+
+    def test_the_172_at_new_year_reads_as_one_line(self):
+        # as he reworded the post of 31 December 2026
+        reason = ('NEW YEARS EVE AND NEW YEARS DAY: Route 172: From 0430 New Years Eve until 0600 New Years Day, '
+                  'buses operate between Brockley Rise and Elephant & Castle only. No service between Elephant & '
+                  'Castle and Aldwych.')
+        q = self.run_b({'buses': []}, bus_status(('172', 6, reason)))
+        self.assertEqual(q[0]['text'], '🚌 Bus 172: From 4:30 a.m. New Year’s Eve until 6 a.m. New Year’s Day, '
+                                       'buses operate between Brockley Rise and Elephant & Castle only. No service '
+                                       'between Elephant & Castle and Aldwych.')
+
+    def test_a_labelled_notice_keeps_what_the_heading_lacks(self):
+        q = self.run_b({'buses': []}, bus_status(('172', 6, 'NEW YEARS EVE AND NEW YEARS DAY: Route 172: No service '
+                                                            'to Brockley Rise on New Years Eve.')))
+        self.assertEqual(q[0]['text'], '🚌 Bus 172: New Year’s Eve and New Year’s Day\n\nNo service to Brockley '
+                                       'Rise on New Year’s Eve.')
+        self.assertIsNone(bp.bus_label('Routes 484 and P4: No service', ['484']))    # would lose the P4
+        self.assertIsNone(bp.bus_label('From 4 p.m.: no service', ['484']))
 
     def test_the_place_stays_when_named_only_past_the_cut(self):
         # TfL's full notice, read for 1 December 2026 overnight

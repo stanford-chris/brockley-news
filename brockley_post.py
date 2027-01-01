@@ -2177,6 +2177,10 @@ _WEEKDAY = r'(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)'
 TFL_BOILERPLATE_RE = re.compile(r'\s*Please [^.]*?\ballow (?:extra|additional|more) (?:journey )?time[^.]*\.', re.I)
 
 
+# TfL writes "New Years Eve"; his wording 1 January 2027 has the apostrophe.
+NEW_YEARS_RE = re.compile(r"(?<=\bNew Year)'?s(?= (?:Eve|Day)\b)", re.I)
+
+
 def tfl_tidy(text, year=None):
     year = year or datetime.now(LONDON).year
 
@@ -2200,6 +2204,7 @@ def tfl_tidy(text, year=None):
     text = re.sub(rf'\b({_WEEKDAY}) (\d{{1,2}})\b(?! {_MONTH})', month, text)
     text = re.sub(rf'\b({_WEEKDAY}),? (\d{{1,2}} {_MONTH})', r'\1, \2', text)
     text = re.sub(r'\bNight Overground\b', 'night Overground', text)    # his lower case, same day
+    text = NEW_YEARS_RE.sub('’s', text)
     text = re.sub(r'(?<=[A-Za-z,] )Buses\b', 'buses', text)              # "London buses", his call 21 December 2026
     return text.strip()
 
@@ -2215,6 +2220,25 @@ def bus_subject(body, routes):
         return None
     named = {r.upper() for r in re.split(r'[\s,]+(?:and\s+)?', m[1].strip()) if r}
     return body[m.end():] if named <= {r.upper() for r in routes} else None
+
+
+def bus_label(body, routes):
+    """The notice after an opening "Route 172:" that names only routes in the
+    heading, so the post reads "🚌 Bus 172: From 4:30 a.m. ...", his wording
+    1 January 2027. None when it opens any other way or names another route."""
+    m = re.match(rf'ROUTES?\s+((?:{_ROUTE}[\s,&]+(?:and\s+)?)*{_ROUTE})\s*:\s+(?=\S)', body, re.I)
+    if not m:
+        return None
+    named = {r.upper() for r in re.split(r'[\s,&]+(?:and\s+)?', m[1].strip()) if r}
+    return body[m.end():] if named <= {r.upper() for r in routes} else None
+
+
+def place_named(place, text):
+    """True when the text names the place itself, or each half of an "A and B"
+    heading: "New Year’s Eve and New Year’s Day" adds nothing to a notice
+    that gives both days, his call 1 January 2027."""
+    text = text.lower()
+    return place.lower() in text or all(p in text for p in re.split(r'\s+(?:and|&)\s+', place.lower()))
 
 
 BUS_VIA_RE = re.compile(r'\s+via\s+.+?(?=\s+in both directions\b|\s+towards\b|\s+due to\b|,?\s+missing\b|\.(?:\s|$)|$)',
@@ -2622,7 +2646,10 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         routes = sorted(set(routes), key=lambda r: (r.startswith('N'), len(r), r))
         head = f"🚌 Bus{'es' if len(routes) > 1 else ''} {', '.join(routes)}"
         place, body = bus_place(reason)
-        rest = bus_subject(body, routes)
+        place = re.sub(r'\bAnd\b', 'and', NEW_YEARS_RE.sub('’s', place))
+        rest, sep = bus_subject(body, routes), ' '
+        if rest is None:
+            rest, sep = bus_label(body, routes), ': '
 
         # Room for the text is what the tags leave (two line breaks and
         # "#Brockley #Lewisham"), not TAG_LIMIT's 60, which keeps space for the
@@ -2630,16 +2657,16 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         # High Street notice was cut just before "will be missed".
         limit = POST_LIMIT - len(' '.join('#' + t for t in SCHEDULED_TAGS)) - 2
 
-        def build(head):
+        def build(head, sep=sep):
             # A notice too long to post whole loses its "via ..." road list,
             # which the map draws, so the rest fits: his call 1 December 2026,
             # when Lewisham High Street's eleven roads crowded out "in both
             # directions" and the missed stops.
-            text = tfl_text(head, rest, limit, ' ') if rest else tfl_text(head, body, limit)
+            text = tfl_text(head, rest, limit, sep) if rest else tfl_text(head, body, limit)
             if text.endswith('…'):
-                text = (tfl_text(head, BUS_VIA_RE.sub('', rest), limit, ' ') if rest
+                text = (tfl_text(head, BUS_VIA_RE.sub('', rest), limit, sep) if rest
                         else tfl_text(head, BUS_VIA_RE.sub('', body), limit))
-            return text
+            return curly(text)
         # The place goes in the heading only when the post doesn't name it
         # again, his pick 1 December 2026: "Bus 484: Sprules Road is on
         # diversion" read as if the road were, and the notice already says
@@ -2647,8 +2674,8 @@ def add_buses(state, queue, now, held, fetcher=fetch):
         # text as cut, not the whole notice: Lewisham High Street's notice
         # names the street again only past the cut, and the post said nowhere.
         text = build(head)
-        if place and place.lower() not in text.lower():
-            text = build(f'{head}: {place}')
+        if place and not place_named(place, text):
+            text = build(f'{head}: {place}', ' ' if sep == ' ' else '\n\n')
         queue.insert(0, {'kind': 'buses', 'for': key, 'tags': SCHEDULED_TAGS, 'url': bus_link(routes[0]),
                          'text': text, 'map': {'routes': routes, 'reason': reason},
                          'card': ('Bus status', f'Live London bus status from TfL. {TFL_CREDIT}.', '')})
